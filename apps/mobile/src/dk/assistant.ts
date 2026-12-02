@@ -46,6 +46,19 @@ export function openChat() {
 }
 export const backToChat = openChat;
 
+/**
+ * Открыть Фина «с чистого листа»: каждый раз новый разговор, не продолжение основного чата.
+ * Прежние ответы не теряются — они под «Предыдущий разговор» в начале ленты.
+ */
+export function useFreshChat() {
+  const { chat, setThread } = useSession();
+  const last = chat.turns[chat.turns.length - 1]?.turnId ?? '';
+  return useCallback(() => {
+    setThread(`after:${last}`);
+    openChat();
+  }, [last, setThread]);
+}
+
 export function fresh(t: Turn): boolean {
   return Date.now() - t.startedAt < FRESH_MS;
 }
@@ -94,34 +107,22 @@ export function isWhy(c: Chip): boolean {
 }
 
 /**
- * Следит за лентой и открывает экраны ответов. Ставится один раз в корне приложения.
- * Экран подписи сам ведёт на «Путь платежа», поэтому статус после подписи здесь не открывается.
+ * Переход по просьбе пользователя («открой документы»): ответ сначала показывается в чате, через паузу открывается экран.
+ * Экраны ответов (черновик, прогноз, «Свободно сегодня», сверка) сами больше не открываются: ответ остаётся в чате,
+ * экран открывает кнопка на карточке ответа — без скачков между экранами.
  */
 export function useAssistantAutoNav(chat: ChatState) {
-  const seenCards = useRef(new Set<string>());
-  const seenTurns = useRef(new Set<string>());
   const navSeen = useRef(chat.navSeq);
-  useEffect(() => {
-    for (const t of chat.turns) {
-      if (t.cardId && !seenCards.current.has(t.cardId)) {
-        seenCards.current.add(t.cardId);
-        const c = chat.cards[t.cardId];
-        const createdAt = c ? Date.parse(c.expiresAt) - c.ttlMs : 0;
-        if (c && c.state === 'open' && Date.now() - createdAt < FRESH_MS) router.push({ pathname: '/review/[cardId]', params: { cardId: t.cardId } } as Href);
-      }
-      if (!seenTurns.current.has(t.turnId) && t.status !== 'running') {
-        seenTurns.current.add(t.turnId);
-        if (fresh(t) && blockOf(t, 'forecast')) router.push({ pathname: '/outlook/[turnId]', params: { turnId: t.turnId } } as Href);
-        else if (fresh(t) && blockOf(t, 'free_today')) router.push({ pathname: '/free/[turnId]', params: { turnId: t.turnId } } as Href);
-        else if (fresh(t) && blockOf(t, 'reconcile')?.paid) router.push({ pathname: '/reconcile/[turnId]', params: { turnId: t.turnId } } as Href);
-      }
-    }
-  }, [chat.turns, chat.cards]);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
     if (chat.navSeq === navSeen.current) return;
     navSeen.current = chat.navSeq;
     const t = [...chat.turns].reverse().find((x) => x.navigate);
-    if (t?.navigate && fresh(t)) goRoute(t.navigate.route);
+    if (!t?.navigate || !fresh(t)) return;
+    const route = t.navigate.route;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => goRoute(route), 900);
   }, [chat.navSeq, chat.turns]);
 }
 
@@ -133,7 +134,7 @@ export function useAssistantAutoNav(chat: ChatState) {
 export function useAskFin() {
   const { send, setThread } = useSession();
   return useCallback(
-    (text: string, opts?: { source?: 'text' | 'chip' | 'quick_action'; payload?: Record<string, unknown>; open?: () => void }) => {
+    (text: string, opts?: { source?: 'text' | 'voice' | 'chip' | 'quick_action'; payload?: Record<string, unknown>; open?: () => void }) => {
       setThread('pending');
       (opts?.open ?? openChat)();
       void send(text, { source: opts?.source ?? 'quick_action', payload: opts?.payload }).then((turnId) => setThread(turnId));

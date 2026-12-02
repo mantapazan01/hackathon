@@ -7,7 +7,8 @@
 import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   Easing,
@@ -30,6 +31,8 @@ import Svg, { Defs, Ellipse, LinearGradient as SvgLinear, Path, RadialGradient, 
 import { formatDate, formatMoneyParts } from '@app/shared';
 import { useSession } from '../state/session';
 import { ICONS } from '../theme/icons';
+import { toast } from '../ui/toast';
+import { useVoice, type VoicePhase } from '../voice/useVoice';
 
 export const WEB = Platform.OS === 'web';
 const NATIVE = !WEB;
@@ -642,9 +645,11 @@ export function Composer({
   autoFocus,
   lift = true,
 }: {
-  onSend: (t: string) => void;
+  /** source: «voice» — текст распознан из голоса (шлюз не примет голосовое «да» как подтверждение). */
+  onSend: (t: string, source?: 'text' | 'voice') => void;
   placeholder?: string;
   big?: boolean;
+  /** Своё действие на микрофон вместо голосового ввода. */
   onVoice?: () => void;
   onAttach?: () => void;
   busy?: boolean;
@@ -654,13 +659,33 @@ export function Composer({
   const [text, setText] = useState('');
   const kb = useKeyboardLift();
   const { bottom } = useFrame();
+  const voice = useVoice();
+  useEffect(() => {
+    if (!voice.error) return;
+    toast(voice.error);
+    voice.clearError();
+  }, [voice]);
   const submit = () => {
     const t = text.trim();
     if (!t || busy) return;
     setText('');
     Keyboard.dismiss();
-    onSend(t);
+    onSend(t, 'text');
   };
+  // микрофон: первое касание — запись, второе — распознать и отправить
+  const mic = async () => {
+    if (onVoice) return onVoice();
+    if (voice.phase === 'rec') {
+      const t = await voice.stop();
+      if (t) onSend(t, 'voice');
+      return;
+    }
+    if (voice.phase === 'idle' && !busy) {
+      Keyboard.dismiss();
+      await voice.start();
+    }
+  };
+  const live = voice.phase !== 'idle';
   const input = (
     <TextInput
       value={text}
@@ -679,10 +704,21 @@ export function Composer({
     />
   );
   const action = (
-    <Tap onPress={text ? submit : onVoice} label={text ? 'Отправить' : 'Голосовой ввод'} scale={0.9}>
-      <WhiteCircle>{busy ? <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: C.ink }} /> : <Ico d={text ? P.send : P.wave} size={20} c={C.ink} sw={2.1} />}</WhiteCircle>
+    <Tap onPress={text && !live ? submit : () => void mic()} label={text && !live ? 'Отправить' : voice.phase === 'rec' ? 'Закончить и отправить' : 'Голосовой ввод'} scale={0.9}>
+      <WhiteCircle>
+        {voice.phase === 'busy' ? (
+          <VoiceSpin />
+        ) : voice.phase === 'rec' ? (
+          <View style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: C.coral }} />
+        ) : busy ? (
+          <View style={{ width: 12, height: 12, borderRadius: 3, backgroundColor: C.ink }} />
+        ) : (
+          <Ico d={text ? P.send : P.wave} size={20} c={C.ink} sw={2.1} />
+        )}
+      </WhiteCircle>
     </Tap>
   );
+  const strip = <VoiceStrip phase={voice.phase} ms={voice.ms} level={voice.level} onCancel={() => void voice.cancel()} big={big} />;
   const plus = (
     <Tap onPress={onAttach} label="Прикрепить счёт" scale={0.9}>
       <View style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: big ? C.fill : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
@@ -696,11 +732,11 @@ export function Composer({
     <Animated.View style={{ transform: [{ translateY: up }] }}>
       {big ? (
         <Gl r={30} style={{ paddingTop: 18, paddingRight: 10, paddingBottom: 10, paddingLeft: 20, gap: 14 }}>
-          {input}
+          {live ? strip : input}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginLeft: -8 }}>
             {plus}
             <View style={{ flex: 1 }} />
-            <Tap onPress={onVoice} label="Диктовка" scale={0.9}>
+            <Tap onPress={() => void mic()} label="Диктовка" scale={0.9}>
               <View style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
                 <Ico d={P.mic} size={21} c={C.sec} sw={1.7} />
               </View>
@@ -710,12 +746,70 @@ export function Composer({
         </Gl>
       ) : (
         <Gl r={29} style={{ height: 58, flexDirection: 'row', alignItems: 'center', paddingLeft: 8, paddingRight: 8, gap: 4 }}>
-          {plus}
-          {input}
+          {live ? null : plus}
+          {live ? strip : input}
           {action}
         </Gl>
       )}
     </Animated.View>
+  );
+}
+
+/**
+ * Строка записи голоса в поле ввода: «×» отменяет, красная точка дышит, время записи, полоски громкости
+ * плавно следуют за голосом; пока распознаётся — «Распознаю…».
+ */
+export function VoiceStrip({ phase, ms, level, onCancel, big }: { phase: VoicePhase; ms: number; level: number; onCancel: () => void; big: boolean }) {
+  const lv = useRef(new Animated.Value(0)).current;
+  const breath = useRef(new Animated.Value(0)).current;
+  const enter = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(enter, { toValue: 1, duration: 360, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: NATIVE }).start();
+    const a = Animated.loop(Animated.sequence([Animated.timing(breath, { toValue: 1, duration: 650, easing: Easing.inOut(Easing.quad), useNativeDriver: NATIVE }), Animated.timing(breath, { toValue: 0, duration: 650, easing: Easing.inOut(Easing.quad), useNativeDriver: NATIVE })]));
+    a.start();
+    return () => a.stop();
+  }, [breath, enter]);
+  useEffect(() => {
+    Animated.timing(lv, { toValue: phase === 'rec' ? level : 0, duration: 120, easing: Easing.out(Easing.quad), useNativeDriver: false }).start();
+  }, [level, phase, lv]);
+  const sec = Math.floor(ms / 1000);
+  const bars = [0.45, 0.75, 1, 0.6, 0.9, 0.5, 0.8, 0.4, 0.7];
+  return (
+    <Animated.View style={{ flex: 1, height: big ? 24 : 44, flexDirection: 'row', alignItems: 'center', gap: 10, opacity: enter, transform: [{ translateY: enter.interpolate({ inputRange: [0, 1], outputRange: [6, 0] }) }] }}>
+      {phase === 'rec' ? (
+        <Tap onPress={onCancel} label="Отменить запись" scale={0.9} hitSlop={8}>
+          <View style={{ width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: C.fill }}>
+            <Ico d={P.close} size={14} c={C.sec} sw={2.2} />
+          </View>
+        </Tap>
+      ) : null}
+      <Animated.View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: phase === 'rec' ? C.coral : C.mint, opacity: breath.interpolate({ inputRange: [0, 1], outputRange: [0.45, 1] }) }} />
+      <Tx size={15} w={500} style={{ fontVariant: ['tabular-nums'] }}>
+        {phase === 'busy' ? 'Распознаю…' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`}
+      </Tx>
+      {phase === 'rec' ? (
+        <View style={{ flex: 1, height: 22, flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+          {bars.map((k, i) => (
+            <Animated.View key={i} style={{ width: 3, borderRadius: 2, backgroundColor: C.mint, height: lv.interpolate({ inputRange: [0, 1], outputRange: [3, 3 + 19 * k] }) }} />
+          ))}
+        </View>
+      ) : (
+        <View style={{ flex: 1 }} />
+      )}
+    </Animated.View>
+  );
+}
+
+/** Крутилка на белой кнопке, пока голос распознаётся. */
+export function VoiceSpin() {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.loop(Animated.timing(v, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: NATIVE }));
+    a.start();
+    return () => a.stop();
+  }, [v]);
+  return (
+    <Animated.View style={{ width: 20, height: 20, borderRadius: 10, borderWidth: 2.4, borderColor: 'rgba(4,18,12,.2)', borderTopColor: C.ink, transform: [{ rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }} />
   );
 }
 
@@ -818,22 +912,77 @@ export function Breathe({ children, ms = 2600, style }: { children: ReactNode; m
 }
 
 /** Появление снизу (@keyframes up / rise): dy — сдвиг, ms — длительность, delay — задержка. */
-export function Rise({ children, style, delay = 0, dy = 8, ms = 240 }: { children: ReactNode; style?: StyleProp<ViewStyle>; delay?: number; dy?: number; ms?: number }) {
+export function Rise({ children, style, delay = 0, dy = 8, ms = 240, soft = false, run = 0 }: { children: ReactNode; style?: StyleProp<ViewStyle>; delay?: number; dy?: number; ms?: number; soft?: boolean; run?: number }) {
   const v = useRef(new Animated.Value(0)).current;
+  // задержка — только при появлении: смена задержки потом не перезапускает анимацию
+  const first = useRef(delay);
   useEffect(() => {
-    Animated.timing(v, { toValue: 1, duration: ms, delay, easing: Easing.bezier(0.2, 0.9, 0.2, 1), useNativeDriver: NATIVE }).start();
-  }, [v, delay, ms]);
-  return <Animated.View style={[style, { opacity: v, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }] }]}>{children}</Animated.View>;
+    // run сменился (повторный вход на экран) — показываем заново, без пересоздания содержимого
+    if (run) v.setValue(0);
+    // soft — долгий бархатный выход без рывка в начале (ответы Фина)
+    const a = Animated.timing(v, { toValue: 1, duration: ms, delay: first.current, easing: soft ? Easing.bezier(0.16, 1, 0.3, 1) : Easing.bezier(0.2, 0.9, 0.2, 1), useNativeDriver: NATIVE });
+    a.start();
+    return () => a.stop();
+  }, [v, ms, soft, run]);
+  // soft: прозрачность нарастает медленнее подъёма — текст «проявляется», а не вспыхивает
+  const opacity = soft ? v.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 0.25, 1] }) : v;
+  const scale = soft ? v.interpolate({ inputRange: [0, 1], outputRange: [0.985, 1] }) : 1;
+  return <Animated.View style={[style, { opacity, transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }, { scale }] }]}>{children}</Animated.View>;
 }
 
-/** Блоки экрана появляются по очереди, как .stg в макетах: подъём на 14 pt за 520 мс, шаг 45 мс. */
-export function Stagger({ children, base = 0, step = 45, style }: { children: ReactNode; base?: number; step?: number; style?: StyleProp<ViewStyle> }) {
-  const items = (Array.isArray(children) ? children : [children]).flat().filter((c) => c !== null && c !== undefined && c !== false);
+/**
+ * Ответ помощника «течёт»: каждый новый блок или строка мягко поднимается и проявляется, по очереди с шагом step.
+ * Уже показанное не анимируется заново, когда к ответу дописываются новые блоки (поток SSE).
+ */
+export function Flow({ children, step = 190, base = 160, style }: { children: ReactNode; step?: number; base?: number; style?: StyleProp<ViewStyle> }) {
+  const seen = useRef(new Set<string>());
+  const items = Children.toArray(children).filter(isValidElement);
+  let n = 0;
+  const delays = items.map((c) => (seen.current.has(String(c.key)) ? 0 : base + n++ * step));
+  useEffect(() => {
+    for (const c of items) seen.current.add(String(c.key));
+  });
   return (
     <View style={style}>
       {items.map((c, i) => (
-        <Rise key={i} delay={base + i * step} dy={14} ms={520}>
-          {c as ReactNode}
+        <Rise key={String(c.key)} delay={delays[i]} dy={16} ms={900} soft>
+          {c}
+        </Rise>
+      ))}
+    </View>
+  );
+}
+
+/** Блоки экрана появляются по очереди, как .stg в макетах: подъём на 14 pt за 520 мс, шаг 45 мс. */
+/**
+ * Каскад появления — один для всех экранов: блоки мягко поднимаются и проявляются по очереди.
+ * При каждом возвращении на экран (вкладка, «назад») каскад проигрывается заново — без пересоздания содержимого,
+ * так что введённый текст и раскрытые блоки сохраняются. Ключ элемента сохраняется: строки, пришедшие после
+ * скелета, появляются своим подъёмом, а не «выскакивают» в уже показанное место.
+ */
+export function Stagger({ children, base = 0, step = 70, soft = true, style }: { children: ReactNode; base?: number; step?: number; soft?: boolean; style?: StyleProp<ViewStyle> }) {
+  const items = Children.toArray(children);
+  const [run, setRun] = useState(0);
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      // первый показ уже анимируется при появлении; заново — только при возвращении
+      if (focused.current) setRun((n) => n + 1);
+      focused.current = true;
+    }, []),
+  );
+  return (
+    <View style={style}>
+      {items.map((c, i) => (
+        <Rise
+          key={isValidElement(c) && c.key != null ? String(c.key) : i}
+          delay={base + Math.min(i, 10) * step}
+          dy={soft ? 18 : 14}
+          ms={soft ? 780 : 520}
+          soft={soft}
+          run={run}
+        >
+          {c}
         </Rise>
       ))}
     </View>

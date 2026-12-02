@@ -11,7 +11,7 @@ import { formatDate } from '@app/shared';
 import { Blob, Blur, C, Caption, Grain, Ico, P, Ripple, Tap, Tx, WEB, useFrame } from './kit';
 import { LiquidNav, type NavItem } from './nav';
 import { useSession } from '../state/session';
-import { openChat } from './assistant';
+import { useFreshChat } from './assistant';
 import { Fin } from './fin';
 import { PullSeam } from './pull';
 
@@ -165,9 +165,10 @@ export function AssistantFab() {
   const { bottom } = useFrame();
   const { chat } = useSession();
   const dot = Object.values(chat.cards).some((c) => c.state === 'open' && Date.parse(c.expiresAt) > Date.now());
+  const fresh = useFreshChat();
   return (
     <View style={{ position: 'absolute', right: 20, bottom: bottom + 78, zIndex: 12 }}>
-      <Tap onPress={() => openChat()} label={dot ? 'Помощник: есть открытый черновик' : 'Помощник'} scale={0.92}>
+      <Tap onPress={fresh} label={dot ? 'Помощник: есть открытый черновик' : 'Помощник'} scale={0.92}>
         <View style={[{ width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' }, styles.fabShadow]}>
           <Fin size={60} mood={dot ? 'think' : 'idle'} float />
           <Halo size={60} />

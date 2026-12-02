@@ -9,7 +9,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 import { formatAccountTail, formatDayMonth, formatMoney, formatMoneyParts, plural, type ShellDocRow, type ShellHome } from '@app/shared';
-import { blockOf, briefTurn, openChat, useAskFin } from '../../src/dk/assistant';
+import { openChat, useAskFin, useFreshChat } from '../../src/dk/assistant';
 import { C, Gl, Ico, Skel, Stagger, Tap, Tx, shortName, useFrame } from '../../src/dk/kit';
 import { Avatar, L, Lc, LightScreen, TEAL, Tag, TealBar, TealFill } from '../../src/dk/light';
 import { PullScroll, PullSeam } from '../../src/dk/pull';
@@ -27,11 +27,13 @@ const I = {
 };
 
 export default function Shell() {
-  const { session, chat, logout } = useSession();
+  const { session, logout } = useSession();
   const askFin = useAskFin();
+  const freshChat = useFreshChat();
   const { dy } = useFrame();
   const [home, setHome] = useState<ShellHome | null>(null);
   const load = useCallback(() => (session ? api.home(session.sessionId).then(setHome) : Promise.resolve()), [session]);
+  // каждый вход на главную — заново мягкий каскад (сумма, счета, действия, Фин, операции); данные обновляются тихо
   useFocusEffect(
     useCallback(() => {
       load().catch(() => undefined);
@@ -39,15 +41,14 @@ export default function Shell() {
   );
   if (!session) return <LightScreen />;
   const ol = home?.outlook ?? null;
-  const brief = blockOf(briefTurn(chat), 'brief');
-  const remarks = brief?.remarks.length ?? 0;
   const name = shortName(session.clientName, true);
   const letter = (name.replace(/^ИП\s+/, '')[0] ?? 'И').toUpperCase();
   const total = home ? formatMoneyParts(home.totalKopecks) : null;
   const actions: Array<{ label: string; icon: string[]; go: () => void }> = [
     { label: 'Платёж', icon: I.pay, go: () => router.push('/pay') },
-    { label: 'Реквизиты', icon: I.req, go: () => router.push('/profile') },
-    { label: 'Выписка', icon: I.stmt, go: () => router.navigate({ pathname: '/bank/docs', params: { filter: 'all' } }) },
+    { label: 'Реквизиты', icon: I.req, go: () => router.push({ pathname: '/notice', params: { kind: 'requisites' } }) },
+    // выписка — документ Фина по платежам за месяц (PDF в чате), а не список документов
+    { label: 'Выписка', icon: I.stmt, go: () => askFin('Выписка за месяц', { source: 'quick_action', payload: { intent: 'DOC_BUILD', docKind: 'expenses' } }) },
     { label: 'Ещё', icon: I.more, go: () => toast() },
   ];
 
@@ -62,9 +63,10 @@ export default function Shell() {
           <TealFill radius={[0, 0, 34, 34]} />
           <PullSeam tint={TEAL[0]} />
         </View>
-        <Stagger style={{ paddingHorizontal: 20, paddingTop: 56 + dy }}>
+        {/* строка клиента — вне каскада появления и без «сжатия» при касании: имя не съезжает ни при входе, ни при свайпе */}
+        <View style={{ paddingHorizontal: 20, paddingTop: 56 + dy }}>
           <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <Tap onPress={() => void logout().then(() => router.replace('/client-select'))} label="Сменить клиента" scale={0.97} style={{ flex: 1 }}>
+            <Tap onPress={() => void logout().then(() => router.replace('/client-select'))} label="Сменить клиента" scale={1} style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(255,255,255,.16)', alignItems: 'center', justifyContent: 'center', borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,.6)' }}>
                   <Tx size={15} w={600} c="#fff">
@@ -77,17 +79,19 @@ export default function Shell() {
                 <Ico d={['M6 9l6 6 6-6']} size={16} c="rgba(255,255,255,.7)" sw={2} />
               </View>
             </Tap>
-            <Tap onPress={() => router.push('/profile')} label="Профиль и настройки" scale={0.92}>
+            <Tap onPress={() => router.push({ pathname: '/notice', params: { kind: 'settings' } })} label="Настройки" scale={0.92}>
               <Gl r={22} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Ico d={I.gear} size={20} c="#fff" sw={1.7} />
               </Gl>
             </Tap>
-            <Tap onPress={() => router.navigate({ pathname: '/bank/docs', params: { filter: 'pending' } })} label="Уведомления" scale={0.92}>
+            <Tap onPress={() => router.push({ pathname: '/notice', params: { kind: 'notifications' } })} label="Уведомления" scale={0.92}>
               <Gl r={22} style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'center' }}>
                 <Ico d={I.bell} size={20} c="#fff" sw={1.7} />
               </Gl>
             </Tap>
           </View>
+        </View>
+        <Stagger step={80} style={{ paddingHorizontal: 20 }}>
           {/* сумма и всё, что к ней относится (подпись, «Хватит до», счета) — по центру */}
           <View style={{ marginTop: 16, alignItems: 'center' }}>
             <Tx size={14} c="rgba(255,255,255,.66)" center>
@@ -157,8 +161,8 @@ export default function Shell() {
           <View style={{ marginTop: 34 }}>
             <TealBar
               title="Спросите или поручите"
-              sub={remarks ? `Фин заметил ${remarks} ${plural(remarks, 'замечание', 'замечания', 'замечаний')}` : 'Фин на связи'}
-              onPress={() => router.push('/home')}
+              sub="Фин на связи"
+              onPress={freshChat}
               halo
             />
           </View>
@@ -173,10 +177,13 @@ export default function Shell() {
                 </Tx>
               </Tap>
             </View>
-            {(home?.recent ?? []).map((r, i, arr) => (
-              <OpRow key={r.id ?? r.draftId ?? i} r={r} last={i === arr.length - 1} />
-            ))}
-            {!home ? [0, 1, 2].map((i) => <Skel key={i} w="100%" h={44} r={12} style={{ marginBottom: 14, backgroundColor: 'rgba(22,24,26,.06)' }} />) : null}
+            {/* операции поднимаются по одной; пришли после скелета — тоже плавно */}
+            <Stagger base={home ? 160 : 0} step={60}>
+              {(home?.recent ?? []).map((r, i, arr) => (
+                <OpRow key={`r${r.id ?? r.draftId ?? i}`} r={r} last={i === arr.length - 1} />
+              ))}
+              {!home ? [0, 1, 2].map((i) => <Skel key={`s${i}`} w="100%" h={44} r={12} style={{ marginBottom: 14, backgroundColor: 'rgba(22,24,26,.06)' }} />) : null}
+            </Stagger>
           </Lc>
         </Stagger>
       </PullScroll>

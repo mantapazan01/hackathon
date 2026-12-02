@@ -106,6 +106,7 @@ export class Stand {
       llmModel: process.env.LLM_MODEL ?? null,
       llmTimeoutMs: 6000,
       llmEnabled: opts.llm ?? LLM,
+      speechUrl: process.env.SPEECH_URL ?? 'http://127.0.0.1:4030',
       confirmTtlMs: opts.ttlMs ?? 300000,
       bankTimeoutMs: 1500,
       bankRetryDelayMs: 50,

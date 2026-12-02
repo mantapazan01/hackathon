@@ -11,6 +11,7 @@ import { View } from 'react-native';
 import { formatAccountTail, formatIbanGrouped, plural, type ConfirmationCard } from '@app/shared';
 import { Amount, Bubble, C, Header, Kv, Primary, Rise, Screen, Secondary, Sheet, Stagger, TextBtn, Tx, useFrame } from '../../src/dk/kit';
 import { cardStateText } from '../../src/confirm/cardState';
+import { ScanBar, type ScanItem } from '../../src/dk/scan';
 import { api } from '../../src/net/gateway';
 import { lastUserTurn } from '../../src/state/chat';
 import { useSession } from '../../src/state/session';
@@ -18,6 +19,9 @@ import { useSession } from '../../src/state/session';
 export function ibanTail(acc: string): string {
   return `…${formatIbanGrouped(acc).split('\u00a0').slice(-2).join('\u00a0')}`;
 }
+
+/** Карточки, поиск замечаний по которым уже показан. */
+const scanned = new Set<string>();
 
 export default function Review() {
   const { cardId } = useLocalSearchParams<{ cardId: string }>();
@@ -31,14 +35,23 @@ export default function Review() {
   }, [chat.cards, cardId, session]);
 
   const total = card?.checklist.length || 13;
-  // проверка уже прошла на шлюзе; свежую карточку показываем «проверяемой» ~1,5 с, как в макете
-  const freshCard = useRef(card ? Date.now() - (Date.parse(card.expiresAt) - card.ttlMs) < 8000 : false).current;
-  const [count, setCount] = useState(freshCard ? Math.max(1, total - 4) : total);
+  // проверка уже прошла на шлюзе; открытую впервые карточку (в течение минуты после создания) показываем
+  // «проверяемой» по шагам; повторно — сразу итог
+  const freshCard = useRef(card ? Date.now() - (Date.parse(card.expiresAt) - card.ttlMs) < 60000 && !scanned.has(card.cardId) : false).current;
+  useEffect(() => {
+    if (card) scanned.add(card.cardId);
+  }, [card]);
+  // поиск замечаний по шагам: пункт за пунктом; на найденном замечании — короткая пауза, чтобы его заметили
+  const items: ScanItem[] = useMemo(
+    () => (card?.checklist ?? []).map((i) => ({ title: i.title, warn: !!card?.warnings.some((w) => w.ruleId === i.ruleId) })),
+    [card],
+  );
+  const [count, setCount] = useState(freshCard ? 0 : total);
   useEffect(() => {
     if (count >= total) return;
-    const t = setTimeout(() => setCount((n) => Math.min(total, n + 1)), 380);
+    const t = setTimeout(() => setCount((n) => Math.min(total, n + 1)), count === 0 ? 420 : items[count - 1]?.warn ? 640 : 210);
     return () => clearTimeout(t);
-  }, [count, total]);
+  }, [count, total, items]);
 
   const turn = useMemo(() => chat.turns.find((t) => t.cardId === cardId) ?? null, [chat.turns, cardId]);
   const ask = turn?.userText ?? lastUserTurn(chat)?.userText ?? null;
@@ -76,11 +89,7 @@ export default function Review() {
             </Tx>
           ) : null}
         </Tx>
-        <View accessible accessibilityLabel="Ход проверки" style={{ marginTop: 14, flexDirection: 'row', gap: 4 }}>
-          {Array.from({ length: total }, (_, i) => (
-            <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: i < count ? C.text : 'rgba(255,255,255,.16)' }} />
-          ))}
-        </View>
+        <ScanBar items={items.length ? items : Array.from({ length: total }, () => ({ title: '', warn: false }))} count={count} done={done} />
       </Stagger>
 
       <Sheet top={452}>

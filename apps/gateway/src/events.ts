@@ -41,6 +41,12 @@ export class EventBus {
     }>).map((r) => ({ id: r.id, event: r.type, data: JSON.parse(r.data) }));
   }
 
+  /** Последнее событие данного типа в сессии (или null). */
+  lastOf(sessionId: string, type: string): Record<string, unknown> | null {
+    const r = this.db().prepare('SELECT data FROM events WHERE session_id = ? AND type = ? ORDER BY id DESC LIMIT 1').get(sessionId, type) as { data: string } | undefined;
+    return r ? (JSON.parse(r.data) as Record<string, unknown>) : null;
+  }
+
   subscribe(sessionId: string, fn: Sub): () => void {
     const set = this.subs.get(sessionId) ?? new Set<Sub>();
     set.add(fn);

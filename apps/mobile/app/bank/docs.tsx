@@ -5,7 +5,7 @@
  * открываются заново (карточка проверки). Пусто — значок, «Здесь пока ничего нет», «Показать все».
  */
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { formatMoney, formatMonthPrep, plural, type ShellDocRow } from '@app/shared';
 import { OpRow } from './index';
@@ -54,9 +54,15 @@ export default function Docs() {
     },
     [session, filter],
   );
+  // каждый вход в раздел — заново мягкий каскад; данные при повторном входе обновляются тихо (без скелета)
+  const loaded = useRef(false);
+  useEffect(() => {
+    loaded.current = false;
+  }, [filter]);
   useFocusEffect(
     useCallback(() => {
-      void load();
+      void load(loaded.current);
+      loaded.current = true;
     }, [load]),
   );
   // «N платежей в ноябре · сумма» — платежи банка в месяце расчётной даты
@@ -72,10 +78,16 @@ export default function Docs() {
 
   return (
     <LightScreen>
-      <View style={{ position: 'absolute', left: 20, right: 20, top: 56 + dy, height: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', zIndex: 5 }}>
-        <Tap onPress={() => void logout().then(() => router.replace('/client-select'))} label="Сменить клиента" scale={0.97}>
-          <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <Tx size={15} w={600} c={L.text}>
+      <View style={{ position: 'absolute', left: 20, right: 20, top: 56 + dy, height: 44, flexDirection: 'row', alignItems: 'center', gap: 10, zIndex: 5 }}>
+        {/* та же строка клиента, что на главной (аватар 38 + имя), в той же точке: при переходе между разделами имя не прыгает */}
+        <Tap onPress={() => void logout().then(() => router.replace('/client-select'))} label="Сменить клиента" scale={1} style={{ flex: 1 }}>
+          <View style={{ height: 44, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: 'rgba(11,74,79,.08)', alignItems: 'center', justifyContent: 'center' }}>
+              <Tx size={15} w={600} c={L.text}>
+                {(shortName(session.clientName, true).replace(/^ИП\s+/, '')[0] ?? 'И').toUpperCase()}
+              </Tx>
+            </View>
+            <Tx size={15} w={600} ls={0.03} c={L.text} lines={1}>
               {shortName(session.clientName, true).toUpperCase()}
             </Tx>
             <Ico d={['M6 9l6 6 6-6']} size={16} c={L.sec} sw={2} />
@@ -84,7 +96,7 @@ export default function Docs() {
         <LightRound icon={FILTER_ICON} label="Фильтр" onPress={() => toast()} />
       </View>
       <PullScroll onRefresh={() => load(true)} tint={null} gap={[100, 110]} contentContainerStyle={{ paddingTop: 110 + dy, paddingBottom: 150 }}>
-        <Stagger>
+        <Stagger step={90}>
           <View style={{ paddingHorizontal: 20 }}>
             <Tx size={34} w={600} ls={-0.035} lh={1.05} c={L.text}>
               Документы
@@ -132,9 +144,12 @@ export default function Docs() {
             </View>
           ) : (
             <Lc style={{ marginHorizontal: 20, marginTop: 12, paddingHorizontal: 16, paddingBottom: 4 }}>
-              {rows
-                ? rows.map((r, i) => <OpRow key={r.id ?? r.draftId ?? i} r={r} tag last={i === rows.length - 1} />)
-                : [0, 1, 2, 3, 4].map((i) => <Skel key={i} w="100%" h={44} r={12} style={{ marginVertical: 10, backgroundColor: 'rgba(22,24,26,.06)' }} />)}
+              {/* строки поднимаются одна за другой; пришли после скелета — тоже плавно */}
+              <Stagger base={rows ? 120 : 0} step={55}>
+                {rows
+                  ? rows.map((r, i) => <OpRow key={`r${r.id ?? r.draftId ?? i}`} r={r} tag last={i === rows.length - 1} />)
+                  : [0, 1, 2, 3, 4].map((i) => <Skel key={`s${i}`} w="100%" h={44} r={12} style={{ marginVertical: 10, backgroundColor: 'rgba(22,24,26,.06)' }} />)}
+              </Stagger>
             </Lc>
           )}
         </Stagger>

@@ -31,6 +31,7 @@ export default function Parties() {
         : Promise.resolve(),
     [session],
   );
+  // каждый вход в раздел — заново мягкий каскад карточек (данные обновляются без скелета)
   useFocusEffect(
     useCallback(() => {
       void load();
@@ -42,7 +43,7 @@ export default function Parties() {
         <LightRound icon={P.back} label="Назад" onPress={() => (router.canGoBack() ? router.back() : router.replace('/bank'))} />
       </View>
       <PullScroll onRefresh={load} tint={null} gap={[100, 110]} contentContainerStyle={{ paddingTop: 110 + dy, paddingHorizontal: 20, paddingBottom: 160 }}>
-        <Stagger>
+        <Stagger step={80}>
           <View>
             <Tx size={34} w={600} ls={-0.035} lh={1.05} c={L.text}>
               Контрагенты
@@ -82,7 +83,7 @@ export default function Parties() {
               </Lc>
             </Tap>
           ))}
-          {!list ? [0, 1, 2].map((i) => <Skel key={i} w="100%" h={118} r={26} style={{ marginBottom: 10, backgroundColor: 'rgba(255,255,255,.6)' }} />) : null}
+          {!list ? [0, 1, 2].map((i) => <Skel key={`s${i}`} w="100%" h={118} r={26} style={{ marginBottom: 10, backgroundColor: 'rgba(255,255,255,.6)' }} />) : null}
         </Stagger>
       </PullScroll>
       <AssistantFab />

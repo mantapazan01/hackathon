@@ -7,7 +7,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { formatTimeSec, plural } from '@app/shared';
-import { C, Header, Pill, Screen, Secondary, Tx, useFrame } from '../src/dk/kit';
+import { C, Header, Pill, Screen, Secondary, Stagger, Tx, useFrame } from '../src/dk/kit';
 import { api } from '../src/net/gateway';
 import { useSession } from '../src/state/session';
 import { toast } from '../src/ui/toast';
@@ -131,6 +131,7 @@ export default function Journal() {
           {rows ? `${n} ${plural(n, 'запись', 'записи', 'записей')}` : 'Журнал'}
         </Tx>
         <ScrollView style={{ flex: 1, marginTop: 14 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 120 + bottom }} showsVerticalScrollIndicator={false}>
+          <Stagger step={40}>
           {shown.map(({ e, text }, i) => (
             <View key={e.seq} style={{ height: 52, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: i === shown.length - 1 ? 0 : 1, borderBottomColor: C.line }}>
               <Tx size={14} c={C.ter} style={{ minWidth: 20 }}>
@@ -144,6 +145,7 @@ export default function Journal() {
               </Tx>
             </View>
           ))}
+          </Stagger>
         </ScrollView>
       </View>
       <View style={{ position: 'absolute', left: 20, right: 20, bottom }}>

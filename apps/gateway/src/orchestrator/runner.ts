@@ -33,7 +33,7 @@ import { looksLikeInjection, parseByRules, normText, refineModelNlu } from '../n
 import { chip, line, mainChips, textBlock, tl, whyChip } from '../render/blocks';
 import { TurnContext, type Reply } from './context';
 import { findOps } from './find';
-import { balance, cancel, cpInfo, docStatus, forecast, navigate, staticReply } from './misc';
+import { balance, cancel, cpInfo, docStatus, forecast, navigate, smalltalk, staticReply } from './misc';
 import { modifyOpenDraft, payNew, payRepeat, type PayExtra } from './pay';
 import { finishTurn, sendReply } from './reply';
 import { brief } from './brief';
@@ -381,6 +381,8 @@ async function dispatch(ctx: TurnContext, nlu: NluResult, extra: Extra): Promise
       return staticReply('TXT-HELP');
     case 'OUT_OF_SCOPE':
       return staticReply('TXT-OUT-OF-SCOPE');
+    case 'SMALLTALK':
+      return smalltalk(ctx);
     default:
       return staticReply('TXT-UNKNOWN');
   }
@@ -403,7 +405,7 @@ async function fillPending(ctx: TurnContext, text: string): Promise<Routed | nul
   // Полный новый запрос («Платежи Гамме вчера», «Заплати Альфе 100 долларов») — не ответ на уточнение
   const words = t.split(' ').filter(Boolean).length;
   const asNew = parseByRules(text, { calcDate: ctx.calcDate });
-  if (words >= 3 && !['UNKNOWN', 'OUT_OF_SCOPE', 'HELP'].includes(asNew.intent) && p.param !== 'purpose') return null;
+  if (words >= 3 && !['UNKNOWN', 'OUT_OF_SCOPE', 'HELP', 'SMALLTALK'].includes(asNew.intent) && p.param !== 'purpose') return null;
   switch (p.param) {
     case 'counterparty': {
       const { findMentionInText } = await import('@app/shared');

@@ -6,6 +6,7 @@
  *   --no-metro только банк и шлюз
  *   --stage    режим сцены: окно привязки ключей не открывается автоматически (только с пульта)
  *   --no-model не поднимать сервер модели (шлюз работает в режиме правил или с уже запущенным LM Studio)
+ *   --no-speech не поднимать сервер речи (голосовой ввод на iPhone тогда отвечает «распознавание недоступно»)
  *   --tunnel   ТОЛЬКО ДЛЯ РАЗРАБОТКИ: Metro через туннель Expo (expo start --tunnel, @expo/ngrok) — телефон в любой сети.
  *              Шлюз и регистрация ключа идут через прокси Metro (apps/mobile/metro.config.js). Нарушает правило 2
  *              tz/20 (внешний адрес), поэтому на сцене не используется: там pnpm dev в локальной сети.
@@ -14,6 +15,7 @@
  * после смены сети достаточно перезапустить pnpm dev и отсканировать новый QR.
  * Модель разбора (LLM_ENABLED не false): если на LLM_BASE_URL никто не отвечает, а веса лежат в models/ и есть .venv —
  * сам поднимает mlx_lm.server (выбор по М-1, PROGRESS.md) на 127.0.0.1. Модель не скачивается — только локальные веса.
+ * Речь (N4): есть .venv-speech и models/whisper-large-v3-turbo — поднимает tools/speech/server.py на 127.0.0.1:4030.
  */
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -49,7 +51,7 @@ process.env.PUBLIC_HOST = host;
 const gwUrl = `http://${host}:${process.env.GATEWAY_PORT ?? 4020}`;
 writeFileSync(resolve(ROOT, 'apps/mobile/.env'), `# пишет pnpm dev при старте\nEXPO_PUBLIC_GATEWAY_URL=${gwUrl}\n`);
 
-const colors = { bank: 33, gateway: 36, metro: 35, console: 32, model: 34 };
+const colors = { bank: 33, gateway: 36, metro: 35, console: 32, model: 34, speech: 31 };
 const procs = [];
 function run(name, cmd, argv, cwd = ROOT, env = {}, quiet = null) {
   const p = spawn(cmd, argv, { cwd, env: { ...process.env, FORCE_COLOR: '1', ...env }, stdio: ['inherit', 'pipe', 'pipe'] });
@@ -68,6 +70,7 @@ function run(name, cmd, argv, cwd = ROOT, env = {}, quiet = null) {
 
 console.log(`PUBLIC_HOST ${host} · шлюз ${gwUrl} · пульт ${gwUrl}/console/ · набор ${process.env.DATASET ?? 'dev'}`);
 await startModel();
+await startSpeech();
 run('bank', 'npx', ['tsx', 'apps/mock-bank/src/server.ts']);
 setTimeout(() => run('gateway', 'npx', ['tsx', 'apps/gateway/src/server.ts']), 700);
 // Разработка: окно привязки ключей открыто на 8 ч, чтобы телефон и браузер регистрировали ключ без пульта.
@@ -114,6 +117,23 @@ async function startModel() {
   // построчный шум сервера (прогресс промпта, журнал запросов) не выводим — только запуск и ошибки
   run('model', py, ['-m', 'mlx_lm.server', '--model', weights, '--host', '127.0.0.1', '--port', port], ROOT, {}, /Prompt processing progress|sequences, |"(POST|GET) \/v1\//);
   void warmWhenReady(base);
+}
+
+/** Сервер речи (голосовой ввод на iPhone): Whisper large-v3-turbo (MLX) на 127.0.0.1:4030, только локальные веса. */
+async function startSpeech() {
+  if (args.has('--no-speech')) return console.log('Речь: выключена (--no-speech)');
+  const base = process.env.SPEECH_URL || 'http://127.0.0.1:4030';
+  try {
+    if ((await fetch(`${base}/health`, { signal: AbortSignal.timeout(1000) })).ok) return console.log(`Речь: сервер на ${base} уже работает`);
+  } catch {
+    /* никто не отвечает — поднимем свой */
+  }
+  const py = resolve(ROOT, '.venv-speech/bin/python');
+  const weights = resolve(ROOT, 'models/whisper-large-v3-turbo');
+  if (!existsSync(py) || !existsSync(weights)) return console.log('Речь: нет .venv-speech или весов Whisper — голосовой ввод недоступен');
+  const port = new URL(base).port || '4030';
+  console.log(`Речь: запускаю распознавание на 127.0.0.1:${port} (загрузка модели ~10 с)`);
+  run('speech', py, [resolve(ROOT, 'tools/speech/server.py'), '--port', port], ROOT, { HF_HUB_OFFLINE: '1', PYTHONUNBUFFERED: '1' });
 }
 
 /** Модель загрузилась — просим шлюз прогреть её сразу, а не ждать минутной проверки (POST /__admin/llm, только 127.0.0.1). */

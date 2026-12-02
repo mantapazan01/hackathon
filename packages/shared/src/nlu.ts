@@ -21,6 +21,7 @@ export const INTENTS = [
   'FREE_TODAY',
   'RECONCILE',
   'DOC_BUILD',
+  'SMALLTALK',
 ] as const;
 export type Intent = (typeof INTENTS)[number];
 
@@ -131,4 +132,5 @@ export const INTENT_TITLE: Record<Intent, string> = {
   FREE_TODAY: 'Свободно сегодня',
   RECONCILE: 'Сверка по счёту',
   DOC_BUILD: 'Документ',
+  SMALLTALK: 'Разговор',
 };

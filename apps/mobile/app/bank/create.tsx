@@ -4,9 +4,9 @@
  * Ниже на светлом: «Рублёвые / Валютные» и типы платежей — заглушки «В прототипе раздел не реализован».
  */
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { TextInput, View } from 'react-native';
-import { C, Gl, Ico, P, Stagger, Tap, Tx, WEB } from '../../src/dk/kit';
+import { useEffect, useState } from 'react';
+import { Keyboard, TextInput, View } from 'react-native';
+import { C, Gl, Ico, P, Stagger, Tap, Tx, VoiceSpin, VoiceStrip, WEB } from '../../src/dk/kit';
 import { L, Lc, LightScreen, TEAL, TealHero } from '../../src/dk/light';
 import { PullScroll } from '../../src/dk/pull';
 import { StubPage } from '../../src/dk/stub';
@@ -15,6 +15,7 @@ import { ICONS } from '../../src/theme/icons';
 import { toast } from '../../src/ui/toast';
 import { useAskFin } from '../../src/dk/assistant';
 import { Fin } from '../../src/dk/fin';
+import { useVoice } from '../../src/voice/useVoice';
 
 const TYPES: Array<[string, string, string]> = [
   ['bank', 'Внутри РБ', 'В белорусских рублях'],
@@ -33,6 +34,12 @@ export default function Create() {
   const [text, setText] = useState('');
   const [seg, setSeg] = useState<'byn' | 'fx'>('byn');
   const [stub, setStub] = useState<string | null>(null);
+  const voice = useVoice();
+  useEffect(() => {
+    if (!voice.error) return;
+    toast(voice.error);
+    voice.clearError();
+  }, [voice]);
   if (!session) return <LightScreen />;
   const submit = () => {
     const t = text.trim();
@@ -40,6 +47,19 @@ export default function Create() {
     setText('');
     askFin(t, { source: 'text' });
   };
+  // голос (N4): первое касание — запись, второе — распознать и передать Фину (как в поле помощника)
+  const mic = async () => {
+    if (voice.phase === 'rec') {
+      const t = await voice.stop();
+      if (t) askFin(t, { source: 'voice' });
+      return;
+    }
+    if (voice.phase === 'idle') {
+      Keyboard.dismiss();
+      await voice.start();
+    }
+  };
+  const live = voice.phase !== 'idle';
 
   return (
     <LightScreen>
@@ -47,7 +67,7 @@ export default function Create() {
       <PullScroll onRefresh={() => Promise.resolve()} tint={TEAL[0]} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 160 }}>
         <TealHero>
           <Stagger>
-            <Tx size={34} w={600} ls={-0.035} lh={1.05} c="#fff">
+            <Tx size={34} w={600} ls={-0.035} lh={1.05} c="#fff" lines={1} center>
               Платежи
             </Tx>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 22 }}>
@@ -63,6 +83,9 @@ export default function Create() {
               Заполню и проверю — подпишете вы
             </Tx>
             <Gl r={29} style={{ marginTop: 22, height: 58, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 20, paddingRight: 8 }}>
+              {live ? (
+                <VoiceStrip phase={voice.phase} ms={voice.ms} level={voice.level} onCancel={() => void voice.cancel()} big={false} />
+              ) : (
               <TextInput
                 allowFontScaling={false}
                 keyboardAppearance="dark"
@@ -76,9 +99,21 @@ export default function Create() {
                 accessibilityLabel="Опишите платёж словами"
                 style={{ flex: 1, fontFamily: 'GolosText-Regular', fontSize: 16, color: '#fff', height: 58, padding: 0, outlineStyle: 'none', ...(WEB ? { position: 'relative', zIndex: 1 } : null) } as never}
               />
-              <Tap onPress={text.trim() ? submit : () => toast('Голосовой ввод — в очереди после основы. Пока — микрофон на клавиатуре')} label={text.trim() ? 'Отправить помощнику' : 'Голосовой ввод'} scale={0.9}>
+              )}
+              <Tap
+                onPress={text.trim() && !live ? submit : () => void mic()}
+                label={text.trim() && !live ? 'Отправить помощнику' : voice.phase === 'rec' ? 'Остановить запись и отправить' : 'Голосовой ввод'}
+                disabled={voice.phase === 'busy'}
+                scale={0.9}
+              >
                 <View style={{ width: 42, height: 42, borderRadius: 21, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' }}>
-                  <Ico d={text.trim() ? P.arrow : P.mic} size={20} c={C.ink} sw={2.1} />
+                  {voice.phase === 'busy' ? (
+                    <VoiceSpin />
+                  ) : voice.phase === 'rec' ? (
+                    <View style={{ width: 14, height: 14, borderRadius: 3, backgroundColor: C.coral }} />
+                  ) : (
+                    <Ico d={text.trim() ? P.arrow : P.mic} size={20} c={C.ink} sw={2.1} />
+                  )}
                 </View>
               </Tap>
             </Gl>

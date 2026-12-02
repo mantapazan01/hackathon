@@ -181,17 +181,18 @@ export async function findOps(ctx: TurnContext, nlu: NluResult, opt: FindOptions
       s.currentOperation = { docId: op.id, payeeUnp: op.payeeUnp, payeeName: op.payeeName };
       s.pendingClarification = null;
     });
-    const lines = TXT['TXT-OP-FOUND'].split('\n');
+    const tid = selector === 'largest' ? 'TXT-OP-LARGEST' : 'TXT-OP-FOUND';
+    const lines = TXT[tid].split('\n');
     const slots = { cp_name: ref(cpName), date: ref(dateF), amount: ref(amtF), purpose: ref(purF), status: ref(stF), doc_number: ref(numF) };
     const nMatch = cp ? docs.length : docs.length;
     return {
-      blocks: [textBlock('TXT-OP-FOUND', lines.map((l, i) => tl(l, slots, i === lines.length - 1 ? 'fact' : undefined)))],
+      blocks: [textBlock(tid, lines.map((l, i) => tl(l, slots, i === lines.length - 1 ? 'fact' : undefined)))],
       chips: [
         chip(CHIP.repeatThis, { intent: 'PAY_REPEAT', nlu: { refers_to_previous: true }, docId: op.id }),
         chip(CHIP.allPaymentsOf.replace('{cp_name}', shortName(op.payeeName)), { intent: 'FIND_OPS', nlu: { ...nlu, selector: 'all', counterparty: op.payeeName }, cpKey: op.payeeUnp }),
         whyChip(),
       ],
-      templateIds: ['TXT-OP-FOUND'],
+      templateIds: [tid],
       explain: { kind: 'find', slots: { n_total: String(nTotal), n_match: String(nMatch), unp: cp?.unp ?? op.payeeUnp, all_payees: cp ? '' : '1' } },
     };
   }

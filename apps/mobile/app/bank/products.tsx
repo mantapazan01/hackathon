@@ -46,7 +46,7 @@ export default function Products() {
       <PullScroll onRefresh={() => Promise.resolve()} tint={TEAL[0]} contentContainerStyle={{ paddingBottom: 160 }}>
         <TealHero style={{ paddingBottom: 76 }}>
           <Stagger>
-            <Tx size={32} w={600} ls={-0.035} lh={1.05} c="#fff" lines={1}>
+            <Tx size={32} w={600} ls={-0.035} lh={1.05} c="#fff" lines={1} center>
               Продукты и сервисы
             </Tx>
             <View style={{ alignItems: 'center', marginTop: 24 }}>

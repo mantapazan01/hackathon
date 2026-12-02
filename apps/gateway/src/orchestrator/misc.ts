@@ -303,7 +303,12 @@ export async function docStatus(ctx: TurnContext, nlu: NluResult, docId: number 
       if (doc) return statusReply(ctx, doc, hist.call);
     }
   } else if (created.length) target = { docId: created[created.length - 1].docId };
-  else {
+  else if (ctx.state.currentOperation) {
+    // «он прошёл?» сразу после найденного платежа — статус этого платежа (Q-44)
+    const hist = await loadHistory(ctx);
+    const doc = hist.docs.find((x) => x.id === ctx.state.currentOperation!.docId);
+    if (doc) return statusReply(ctx, doc, hist.call);
+  } else {
     // отложенный черновик в шлюзе
     const deferred = listDrafts(ctx.gw, ctx.session.id).filter((x) => x.state === 'deferred' || x.state === 'open');
     if (deferred.length) {
@@ -496,8 +501,19 @@ export async function cpInfo(ctx: TurnContext, nlu: NluResult, cpKey?: string | 
 
 // ---------------------------------------------------------------------------
 
-export function staticReply(id: 'TXT-HELP' | 'TXT-OUT-OF-SCOPE' | 'TXT-UNKNOWN' | 'TXT-EXPLAIN-NOTHING'): Reply {
+export function staticReply(id: 'TXT-HELP' | 'TXT-OUT-OF-SCOPE' | 'TXT-UNKNOWN' | 'TXT-EXPLAIN-NOTHING' | 'TXT-SMALLTALK'): Reply {
   return { blocks: [textBlock(id, [tl(TXT[id])])], chips: mainChips(), templateIds: [id], explainable: false };
+}
+
+/**
+ * Разговор (SMALLTALK, Q-44): ответ пишет модель — без tools и без данных банка, только промпт и текст пользователя;
+ * код проверяет ответ (checkChatReply: ни цифр, ни сумм, ни «перевёл / подписал»). Иначе — твёрдый TXT-SMALLTALK.
+ */
+export async function smalltalk(ctx: TurnContext): Promise<Reply> {
+  const r = await ctx.gw.model.chat(ctx.userText);
+  if (!r) return staticReply('TXT-SMALLTALK');
+  ctx.log('nlu.chat', { latencyMs: r.latencyMs, chars: r.text.length }, 'system');
+  return { blocks: [textBlock('MODEL-CHAT', [line([{ text: r.text }])])], chips: mainChips(), templateIds: [], explainable: false };
 }
 
 export { getDraft, type Fact };

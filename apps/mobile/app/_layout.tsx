@@ -55,7 +55,8 @@ export default function RootLayout() {
         <Stack.Screen name="client-select" />
         <Stack.Screen name="home" />
         {/* помощник — лист снизу, закрывается «×» и смахиванием вниз (O-4) */}
-        <Stack.Screen name="chat" options={SHEET} />
+        {/* чат — отдельный экран на весь экран, выезжает снизу; прозрачная подложка — чтобы при смахивании был виден банк */}
+        <Stack.Screen name="chat" options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', gestureEnabled: true, gestureDirection: 'vertical', contentStyle: { backgroundColor: 'transparent' } }} />
         <Stack.Screen name="passport/[turnId]" options={SHEET} />
         {/* «Платёж»: выбор «С Фином / Сам» — лист поверх банка; «Сам» — форма, выезжает снизу */}
         <Stack.Screen name="pay" options={SHEET} />
@@ -69,6 +70,7 @@ export default function RootLayout() {
         <Stack.Screen name="reconcile/[turnId]" options={PUSH} />
         <Stack.Screen name="document/[turnId]" options={PUSH} />
         <Stack.Screen name="cushion" options={SHEET} />
+        <Stack.Screen name="notice" options={SHEET} />
         {/* банк: свой стек с общим нижним меню (app/bank/_layout) */}
         <Stack.Screen name="bank" />
         <Stack.Screen name="doc/[id]" options={PUSH} />

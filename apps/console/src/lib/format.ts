@@ -62,6 +62,7 @@ export const TYPE_LABEL: Record<string, string> = {
   'session.started': 'сессия начата',
   'user.message': 'сообщение пользователя',
   'nlu.parsed': 'разбор фразы',
+  'nlu.chat': 'разговорный ответ модели',
   'params.resolved': 'параметры',
   'clarification.asked': 'уточнение',
   'plan.selected': 'план',
@@ -150,6 +151,8 @@ export function entrySummary(e: AuditEntry): string {
       return `«${str(p.text)}»${p.source && p.source !== 'text' ? ` · ${str(p.source)}` : ''}`;
     case 'nlu.parsed':
       return `${str(p.parser)} → ${str(p.intent)}${p.latencyMs !== undefined ? ` · ${formatInt(Number(p.latencyMs))} мс` : ''}${p.rejectedReason ? ` · отклонено: ${str(p.rejectedReason)}` : ''}`;
+    case 'nlu.chat':
+      return `проверен кодом · ${formatInt(Number(p.chars))} знаков · ${formatInt(Number(p.latencyMs))} мс`;
     case 'params.resolved': {
       const r = (p.resolved ?? {}) as Record<string, unknown>;
       const parts = Object.entries(r)

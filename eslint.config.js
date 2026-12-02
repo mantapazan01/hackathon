@@ -44,6 +44,7 @@ export default tseslint.config(
       '**/web-build/**',
       'models/**',
       '.venv/**',
+      '.venv-speech/**',
       'var/**',
       'design/**',
       'data/**',

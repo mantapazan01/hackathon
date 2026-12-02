@@ -51,8 +51,8 @@ export default function Home() {
   const brief = blockOf(briefTurn(chat), 'brief');
   const model = chat.health?.llm === 'ok';
   const ol = home?.outlook ?? null;
-  const ask = (t: string) => {
-    void send(t);
+  const ask = (t: string, source?: 'text' | 'voice') => {
+    void send(t, { source });
     openChat();
   };
   const rows: Array<{ text: string; go: () => void }> = brief?.remarks.length
@@ -147,7 +147,7 @@ export default function Home() {
           </>
         )}
         <View style={{ flex: 1 }} />
-        <Composer onSend={ask} onVoice={() => toast('Голосовой ввод — в очереди после основы. Пока — микрофон на клавиатуре')} onAttach={() => toast()} />
+        <Composer onSend={ask} onAttach={() => toast()} />
       </Sheet>
     </Screen>
   );

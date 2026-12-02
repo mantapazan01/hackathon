@@ -15,6 +15,8 @@ export interface GatewayConfig {
   llmModel: string | null;
   llmTimeoutMs: number;
   llmEnabled: boolean;
+  /** Сервер распознавания речи на Mac (N4, tz/05: :4030); только 127.0.0.1. */
+  speechUrl: string;
   confirmTtlMs: number;
   bankTimeoutMs: number;
   bankRetryDelayMs: number;
@@ -61,6 +63,7 @@ export function gatewayConfigFromEnv(root: string): GatewayConfig {
     llmModel: e.LLM_MODEL || null,
     llmTimeoutMs: Number(e.LLM_TIMEOUT_MS ?? 6000),
     llmEnabled: (e.LLM_ENABLED ?? 'true') !== 'false',
+    speechUrl: e.SPEECH_URL ?? 'http://127.0.0.1:4030',
     confirmTtlMs: Number(e.CONFIRM_TTL_MS ?? 300000),
     bankTimeoutMs: Number(e.BANK_TIMEOUT_MS ?? 5000),
     bankRetryDelayMs: 800,

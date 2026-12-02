@@ -317,7 +317,8 @@ export interface ShellDocRow {
 }
 
 export interface ShellHome {
-  client: { id: string; name: string; typeShort: string; unp: string };
+  /** Реквизиты клиента для листа «Реквизиты»: банк (отделение) и БИК — из профиля клиента в банке. */
+  client: { id: string; name: string; typeShort: string; unp: string; bankName: string; bic: string | null };
   accounts: Array<{ accountNumber: string; balance: string | null; balanceKopecks: number | null; balanceError: string | null }>;
   total: string;
   totalKopecks: number;

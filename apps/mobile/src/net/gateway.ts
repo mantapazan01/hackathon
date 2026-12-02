@@ -50,6 +50,8 @@ export const api = {
     call<{ outcome: 'signed' | 'failed'; document?: unknown; docNumber?: string; stage?: string; bankState?: string }>('POST', `/v1/sessions/${sid}/confirmations/${cardId}/sign`, body, 20000),
   decline: (sid: string, cardId: string, reason: 'user_no' | 'user_cancel' = 'user_no') => call<{ outcome: string }>('POST', `/v1/sessions/${sid}/confirmations/${cardId}/decline`, { reason }),
   reopen: (sid: string, draftId: string) => call<{ turnId: string }>('POST', `/v1/sessions/${sid}/drafts/${draftId}/reopen`),
+  /** Голос (N4): запись WAV в base64 → распознанный текст (сервер речи на Mac). */
+  voice: (sid: string, audio: string) => call<{ text: string; ms: number | null }>('POST', `/v1/sessions/${sid}/voice`, { audio }, 25000),
   trace: (sid: string, turnId: string) => call<{ facts: Array<Record<string, unknown>>; steps: Array<Record<string, unknown>>; entries: Array<Record<string, unknown>> }>('GET', `/v1/sessions/${sid}/trace/${turnId}`),
   /** Все записи сессии: шлюз отдаёт по порядку и не больше 10 000 за раз, поэтому читаем страницами (afterSeq). */
   audit: async (sid: string) => {

@@ -110,7 +110,7 @@ export default function Route() {
           ]}
         />
         <View style={{ flex: 1 }} />
-        <Composer placeholder="Спросите о платеже" onSend={(t) => (void send(t), openChat())} onVoice={() => toast('Голосовой ввод — в очереди после основы. Пока — микрофон на клавиатуре')} onAttach={() => toast()} />
+        <Composer placeholder="Спросите о платеже" onSend={(t, source) => (void send(t, { source }), openChat())} onAttach={() => toast()} />
       </Sheet>
     </Screen>
   );

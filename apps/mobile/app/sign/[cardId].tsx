@@ -12,13 +12,16 @@
  * Таймер — срок карточки; истёк — «В банке ничего не создано», «Вернуться к платежу» (черновик открывается заново).
  */
 import * as LocalAuthentication from 'expo-local-authentication';
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, ScrollView, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { router, useLocalSearchParams, useNavigation } from 'expo-router';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Animated, Platform, ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
 import { TXT, formatCountdown, formatDate, formatIbanGrouped, formatMoney, formatTimeSec, plural, type ConfirmationCard } from '@app/shared';
 import { backToChat, textLines } from '../../src/dk/assistant';
 import { Amount, C, Gl, Header, Ico, Kv, P, Primary, Rise, Screen, Sheet, Stagger, Tap, TextBtn, Tx, WhiteCircle, useFrame } from '../../src/dk/kit';
+import { SignSuccess } from '../../src/dk/success';
+import { AckRow, Expand } from '../../src/dk/motion';
 import { SwipeSign, type SwipePhase } from '../../src/dk/viz';
 import { confirmAndSign } from '../../src/confirm/confirmAndSign';
 import { api } from '../../src/net/gateway';
@@ -30,7 +33,9 @@ const CHAIN = ['Создаю документ в банке…', 'Заполня
 export default function Sign() {
   const { cardId } = useLocalSearchParams<{ cardId: string }>();
   const { session, key, chat, acks, setAck, decline, send, armSign, isSignArmed, disarmSign } = useSession();
-  const { dy } = useFrame();
+  const { dy, bottom } = useFrame();
+  const { height: winH } = useWindowDimensions();
+  const navigation = useNavigation();
   const [card, setCard] = useState<ConfirmationCard | null>(chat.cards[cardId] ?? null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [step, setStep] = useState(0);
@@ -39,6 +44,8 @@ export default function Sign() {
   const [fail, setFail] = useState<{ stage: string; at: string } | null>(null);
   const [signedAt, setSignedAt] = useState<string | null>(null);
   const [docNumber, setDocNumber] = useState<string | null>(null);
+  // анимация подтверждения — только сразу после подписи на этом экране; по окончании экран закрывается
+  const [celebrate, setCelebrate] = useState(false);
   const [now, setNow] = useState(Date.now());
   const busy = useRef(false);
 
@@ -82,6 +89,10 @@ export default function Sign() {
   const expired = (card.state === 'open' && left <= 0) || card.state === 'expired';
   // подписать можно только открытую карточку в срок: остальные состояния — «в банке ничего не создано» (подписанная — «принят»)
   const view: Phase = phase === 'idle' && (expired || card.state !== 'open') ? (card.state === 'signed' ? 'done' : 'declined') : phase;
+  // лист подписи прижат к низу по высоте экрана, но с запасом над полоской «домой»: жест у самого края iPhone
+  // сворачивает приложение и срывает свайп. Все замечания отмечены — лист приподнимается ещё на LIFT, фон гаснет
+  const sheetTop = Math.min(660, winH - dy - SHEET_BODY - bottom - HOME_GAP);
+  const lifted = pending.length === 0 && view !== 'declined';
 
   const run = async (confirmed: boolean) => {
     if (busy.current || !key) return;
@@ -96,13 +107,17 @@ export default function Sign() {
     setError(null);
     setStep(0);
     setPhase('sending');
+    const t0 = Date.now();
     const res = await confirmAndSign({ sessionId: session.sessionId, card, key, ackWarnings: acked, method: 'button', deviceConfirmed: confirmed });
+    // «Отправляю в банк…» держится не меньше ~0,35 с: быстрый ответ не мелькает, но и не тянется
+    await new Promise((r) => setTimeout(r, Math.max(0, 350 - (Date.now() - t0))));
     disarmSign(card.cardId);
     busy.current = false;
     if (res.ok) {
       setDocNumber(res.docNumber);
       setSignedAt(formatTimeSec(new Date().toISOString()));
       setPhase('done');
+      setCelebrate(true);
     } else if (res.reason === 'failed') {
       setFail({ stage: res.stage ?? 'create', at: formatTimeSec(new Date().toISOString()) });
       setPhase('failed');
@@ -180,7 +195,7 @@ export default function Sign() {
             ))}
           </View>
         </View>
-        <Sheet top={660}>
+        <Sheet top={sheetTop}>
           <Tx size={14} c={C.sec} center style={{ marginTop: 6 }}>
             Повтор безопасен: второй документ не появится
           </Tx>
@@ -225,7 +240,7 @@ export default function Sign() {
           </Gl>
         }
       />
-      <ScrollView style={{ position: 'absolute', left: 0, right: 0, top: 116 + dy, bottom: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 220 }} showsVerticalScrollIndicator={false}>
+      <ScrollView style={{ position: 'absolute', left: 0, right: 0, top: 116 + dy, bottom: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: winH - dy - sheetTop + LIFT + 16 }} showsVerticalScrollIndicator={false}>
         <Stagger>
         <Tx size={14} c={C.sec} lines={1}>
           {card.payee.name}
@@ -266,24 +281,10 @@ export default function Sign() {
             </Tx>
           </View>
         </View>
+        {/* замечания: касание — строка мягко вдавливается, кружок наполняется, галочка прорисовывается */}
         {card.warnings.map((w) => {
           const on = acked.includes(w.ruleId);
-          return (
-            <Tap key={w.ruleId} onPress={() => view === 'idle' && setAck(card.cardId, w.ruleId, !on)} label={on ? 'Отмечено' : 'Прочитал'} scale={0.98} style={{ marginTop: 8 }}>
-              <View style={{ minHeight: 48, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 18, flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: on ? 'transparent' : C.fill, borderWidth: 1, borderColor: on ? 'transparent' : 'rgba(255,255,255,.1)' }}>
-                {on ? (
-                  <View style={{ width: 22, height: 22, borderRadius: 11, backgroundColor: C.mint, alignItems: 'center', justifyContent: 'center' }}>
-                    <Ico d={P.check} size={14} c={C.ink} sw={2.6} />
-                  </View>
-                ) : (
-                  <View style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.5, borderColor: 'rgba(255,255,255,.5)' }} />
-                )}
-                <Tx size={15} lh={1.3} c={on ? C.sec : C.text} style={{ flex: 1 }}>
-                  {remark(w)}
-                </Tx>
-              </View>
-            </Tap>
-          );
+          return <AckRow key={w.ruleId} on={on} text={remark(w)} onPress={() => view === 'idle' && setAck(card.cardId, w.ruleId, !on)} />;
         })}
         <Tap onPress={() => setMore((m) => !m)} label="Все реквизиты" scale={0.96} style={{ alignSelf: 'center', marginTop: 4 }}>
           <View style={{ height: 44, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -293,8 +294,8 @@ export default function Sign() {
             <Ico d={more ? ['M7 14l5-5 5 5'] : P.down} size={16} c={C.sec} sw={2} />
           </View>
         </Tap>
-        {more ? (
-          <Rise>
+        {/* все реквизиты раскрываются плавно по высоте */}
+        <Expand open={more}>
             <Gl r={28} style={{ paddingTop: 6, paddingHorizontal: 18, paddingBottom: 8 }} bg={<View style={{ flex: 1, backgroundColor: 'rgba(10,22,17,.94)' }} />}>
               <Kv k="Получатель" v={card.payee.name} />
               <Kv k="УНП" v={card.payee.unp} />
@@ -313,8 +314,7 @@ export default function Sign() {
                 </View>
               </Tap>
             </Gl>
-          </Rise>
-        ) : null}
+        </Expand>
         {error ? (
           <Tx size={14} c={C.coral} center style={{ marginTop: 10 }}>
             {error}
@@ -323,7 +323,8 @@ export default function Sign() {
         </Stagger>
       </ScrollView>
 
-      <Sheet top={660}>
+      <SignDock lifted={lifted}>
+      <Sheet top={sheetTop} style={{ bottom: -LIFT }}>
         <Tx size={14} c={view === 'idle' || view === 'declined' ? C.sec : C.text} center style={{ height: 18 }} lines={1}>
           {meta}
         </Tx>
@@ -335,7 +336,7 @@ export default function Sign() {
             onLockedPress={() => setError(TXT['TXT-ACK-WARNINGS-FIRST'])}
           />
         </View>
-        <View style={{ height: 44, marginTop: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
+        <Rise key={view} dy={4} ms={300} soft style={{ height: 44, marginTop: 2, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
           {view === 'idle' ? (
             <>
               <TextBtn title="Не отправлять" size={16} onPress={notSend} />
@@ -373,9 +374,51 @@ export default function Sign() {
               }}
             />
           ) : null}
-        </View>
+        </Rise>
       </Sheet>
+      </SignDock>
+      {celebrate ? (
+        <SignSuccess
+          kopecks={card.amountKopecks}
+          payee={card.payee.name}
+          caption={docNumber ? `Документ № ${docNumber} · ${signedAt ?? ''}` : (signedAt ?? '')}
+          onDone={() => {
+            // заставка остаётся тёмным фоном, а экран подписи растворяется в чат (не уезжает вбок и не мелькает)
+            navigation.setOptions({ animation: 'fade' });
+            requestAnimationFrame(() => backToChat());
+          }}
+        />
+      ) : null}
     </Screen>
+  );
+}
+
+const NATIVE = Platform.OS !== 'web';
+const LIFT = 44; // на сколько лист подписи приподнимается, когда все замечания отмечены
+const SHEET_BODY = 159; // ручка листа, строка состояния, дорожка 68 и строка кнопок
+const HOME_GAP = 26; // запас над полоской «домой»
+
+/**
+ * Лист подписи и фон под ним: пока есть неотмеченные замечания — лист на месте; все отмечены — лист пружиной
+ * приподнимается, фон экрана мягко приглушается (касания проходят сквозь затемнение), лёгкий отклик под пальцем.
+ */
+function SignDock({ lifted, children }: { lifted: boolean; children: ReactNode }) {
+  const v = useRef(new Animated.Value(0)).current;
+  const first = useRef(true);
+  useEffect(() => {
+    const entering = first.current;
+    first.current = false;
+    // при входе с уже отмеченными замечаниями — подъём после выезда листа
+    Animated.spring(v, { toValue: lifted ? 1 : 0, delay: entering && lifted ? 420 : 0, damping: 20, stiffness: 140, mass: 1, useNativeDriver: NATIVE }).start();
+    if (!entering && lifted && NATIVE) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => undefined);
+  }, [lifted, v]);
+  return (
+    <>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: '#020807', opacity: v.interpolate({ inputRange: [0, 1], outputRange: [0, 0.42], extrapolate: 'clamp' }) }]} />
+      <Animated.View pointerEvents="box-none" style={[StyleSheet.absoluteFill, { transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [0, -LIFT] }) }] }]}>
+        {children}
+      </Animated.View>
+    </>
   );
 }
 

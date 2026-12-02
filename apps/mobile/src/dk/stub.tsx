@@ -8,13 +8,14 @@ import { Animated, Easing, PanResponder, Platform, StyleSheet, View, useWindowDi
 import { Ico, P, Tx, useFrame } from './kit';
 import { L, Lc, LightRound, LightScreen, TealBar } from './light';
 import { ICONS } from '../theme/icons';
-import { openChat } from './assistant';
+import { useFreshChat } from './assistant';
 
 const NATIVE = Platform.OS !== 'web';
 
 export function StubPage({ title, onBack }: { title: string; onBack: () => void }) {
   const { width } = useWindowDimensions();
   const { dy } = useFrame();
+  const fresh = useFreshChat();
   const x = useRef(new Animated.Value(width)).current;
   useEffect(() => {
     Animated.spring(x, { toValue: 0, damping: 28, stiffness: 280, mass: 0.9, useNativeDriver: NATIVE }).start();
@@ -59,7 +60,7 @@ export function StubPage({ title, onBack }: { title: string; onBack: () => void 
               </Tx>
             </View>
             <View style={{ marginTop: 28 }}>
-              <TealBar title="Спросить помощника" h={60} onPress={() => openChat()} />
+              <TealBar title="Спросить помощника" h={60} onPress={fresh} />
             </View>
           </View>
         </LightScreen>

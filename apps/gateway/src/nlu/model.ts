@@ -4,8 +4,8 @@
  * рассуждения выключены, ПАРАМЕТР tools НЕ ПЕРЕДАЁТСЯ НИКОГДА (INV-5).
  * Проверка ответа кодом — 2.2. Здоровье — tz/11-models.md, 5.3.
  */
-import { DOC_PLAN_JSON_SCHEMA, NLU_JSON_SCHEMA, NluResultSchema, digitsPresent, validateDocPlan, type DocPlan, type NluResult } from '@app/shared';
-import { DOC_PLAN_PROMPT, SYSTEM_PROMPT, userPrompt } from './prompt';
+import { DOC_PLAN_JSON_SCHEMA, NLU_JSON_SCHEMA, NluResultSchema, digitsPresent, emptyNlu, validateDocPlan, type DocPlan, type NluResult } from '@app/shared';
+import { CHAT_PROMPT, DOC_PLAN_PROMPT, SYSTEM_PROMPT, userPrompt } from './prompt';
 
 export interface ModelConfig {
   baseUrl: string;
@@ -54,9 +54,63 @@ export function buildDocPlanRequest(cfg: ModelConfig, text: string, calcDate: st
   };
 }
 
+/** Разговорный ответ (SMALLTALK, Q-44): только промпт и текст пользователя — без tools, без данных банка (INV-5). */
+export function buildChatRequest(cfg: ModelConfig, text: string) {
+  return {
+    ...(cfg.model ? { model: cfg.model } : {}),
+    temperature: 0.4,
+    max_tokens: 90,
+    stream: false,
+    messages: [
+      { role: 'system', content: CHAT_PROMPT },
+      { role: 'user', content: text.slice(0, 400) },
+    ],
+    chat_template_kwargs: { enable_thinking: false },
+  };
+}
+
+const CHAT_BANNED = [
+  /\d/u, // числа — только из фактов (tz/08, раздел 5)
+  /(руб|byn|₽|\$|€|евро|доллар|тысяч|миллион|процент)/iu,
+  /(перев[её]л|отправил|оплатил|подписал|выполнил|списал|зачислил|готово|сделано)/iu,
+  /(парол|код из|cvv|номер карт|https?:|www\.)/iu,
+  /[<>{}[\]*#`]/u,
+];
+
+/** Проверка разговорного ответа кодом: null — не годится (тогда твёрдый TXT-SMALLTALK). */
+export function checkChatReply(raw: string): string | null {
+  if (/<think>/i.test(raw)) return null;
+  const t = raw
+    .replace(/^["«\s]+|["»\s]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/платёж(ам|ами|ах|а|у|ом|е|и|ей)(?![а-яё])/giu, 'платеж$1') // «платёж», но «платежами»
+    .trim();
+  if (t.length < 2 || t.length > 260) return null;
+  if (CHAT_BANNED.some((re) => re.test(t))) return null;
+  if (!/[а-яё]/iu.test(t)) return null;
+  return t;
+}
+
 export type DocPlanOutcome = { ok: true; plan: DocPlan; latencyMs: number } | { ok: false; reason: string; latencyMs: number };
 
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[\s\u00a0]+/g, ' ').trim();
+
+/**
+ * Сервер модели (mlx_lm) не держит json_schema строго: маленькая модель иногда пропускает поле или дописывает лишнее.
+ * Пропущенные поля — пустые значения (как «значения нет»), лишние — отбрасываем; намерение и остальная проверка — как в 2.2.
+ */
+export function fillMissing(json: unknown): unknown {
+  if (!json || typeof json !== 'object') return json;
+  const j = json as Record<string, unknown>;
+  const base = emptyNlu('UNKNOWN') as unknown as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(base)) out[k] = j[k] === undefined ? base[k] : j[k];
+  const per = j.period && typeof j.period === 'object' ? (j.period as Record<string, unknown>) : {};
+  const bp = base.period as Record<string, unknown>;
+  out.period = Object.fromEntries(Object.keys(bp).map((k) => [k, per[k] === undefined ? bp[k] : per[k]]));
+  if (j.intent === undefined) out.intent = undefined; // без намерения — не принимаем
+  return out;
+}
 
 /** Проверка ответа модели кодом (tz/08, 2.2). null — принят; строка — причина отказа. */
 export function validateModelNlu(n: NluResult, text: string): string | null {
@@ -125,7 +179,7 @@ export class ModelClient {
       } catch {
         return this.fail({ ok: false, reason: 'invalid_json', latencyMs });
       }
-      const parsed = NluResultSchema.safeParse(json);
+      const parsed = NluResultSchema.safeParse(fillMissing(json));
       if (!parsed.success) return this.fail({ ok: false, reason: 'schema', detail: parsed.error.issues[0]?.message, latencyMs });
       this.ok(latencyMs);
       const why = validateModelNlu(parsed.data, text);
@@ -134,6 +188,32 @@ export class ModelClient {
     } catch (e) {
       const latencyMs = Date.now() - started;
       return this.fail({ ok: false, reason: ctrl.signal.aborted ? 'timeout' : 'down', detail: String((e as Error).message), latencyMs });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** Разговорный ответ модели; любой сбой или отказ проверки — null, ответ берётся из каталога (TXT-SMALLTALK). */
+  async chat(text: string): Promise<{ text: string; latencyMs: number } | null> {
+    const started = Date.now();
+    if (!this.cfg.enabled || this.status !== 'ok') return null;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- вызов модели (127.0.0.1), не банка; без tools и без данных банка
+      const res = await fetch(`${this.cfg.baseUrl}/v1/chat/completions`, {
+        // eslint-disable-next-line no-restricted-syntax -- POST к серверу модели, не к банку
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildChatRequest(this.cfg, text)),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const reply = checkChatReply(body.choices?.[0]?.message?.content ?? '');
+      return reply ? { text: reply, latencyMs: Date.now() - started } : null;
+    } catch {
+      return null;
     } finally {
       clearTimeout(timer);
     }

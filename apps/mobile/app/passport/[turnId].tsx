@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, PanResponder, ScrollView, View } from 'react-native';
 import { formatDayMonth, formatTime, formatTimeSec } from '@app/shared';
 import { blockOf } from '../../src/dk/assistant';
-import { C, Dim, Gl, Ico, P, Sheet, Tap, Tx } from '../../src/dk/kit';
+import { C, Dim, Gl, Ico, P, Sheet, Stagger, Tap, Tx } from '../../src/dk/kit';
 import { api } from '../../src/net/gateway';
 import { useSession } from '../../src/state/session';
 
@@ -107,7 +107,7 @@ export default function Passport() {
           </Gl>
           <ScrollView style={{ flex: 1, marginTop: 6, marginHorizontal: -20 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }} showsVerticalScrollIndicator={false}>
             {tab === 'facts' ? (
-              <>
+              <Stagger key="facts" step={40}>
                 {rows.map((f, i) => (
                   <FactRow key={f.id} value={f.display} sub={`${cap(f.title)} · ${src(f)}`} label={f.label} hi={f === focus} last={i === rows.length - 1 && !gaps.length} />
                 ))}
@@ -119,15 +119,19 @@ export default function Passport() {
                     Загружаю…
                   </Tx>
                 ) : null}
-              </>
+              </Stagger>
             ) : tab === 'steps' ? (
-              (data?.steps ?? []).map((s, i, arr) => (
-                <FactRow key={i} value={cap(String(s.summary ?? ''))} sub={`${String(s.method)} ${String(s.path)} · ${String(s.latencyMs)} мс`} tag={String(s.status)} last={i === arr.length - 1} />
-              ))
+              <Stagger key="steps" step={40}>
+                {(data?.steps ?? []).map((s, i, arr) => (
+                  <FactRow key={i} value={cap(String(s.summary ?? ''))} sub={`${String(s.method)} ${String(s.path)} · ${String(s.latencyMs)} мс`} tag={String(s.status)} last={i === arr.length - 1} />
+                ))}
+              </Stagger>
             ) : (
-              (data?.entries ?? []).map((e, i, arr) => (
-                <FactRow key={String(e.seq)} value={String(e.type)} sub={`№ ${String(e.seq)} · ${String(e.actor)} · ${formatTimeSec(String(e.ts))}`} last={i === arr.length - 1} />
-              ))
+              <Stagger key="journal" step={40}>
+                {(data?.entries ?? []).map((e, i, arr) => (
+                  <FactRow key={String(e.seq)} value={String(e.type)} sub={`№ ${String(e.seq)} · ${String(e.actor)} · ${formatTimeSec(String(e.ts))}`} last={i === arr.length - 1} />
+                ))}
+              </Stagger>
             )}
           </ScrollView>
         </Sheet>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { emptyNlu, type NluResult } from '@app/shared';
-import { parseByRules, refineModelNlu } from '../src/nlu/rules';
+import { parseByRules, plausibleName, refineModelNlu } from '../src/nlu/rules';
 
 const p = (t: string) => parseByRules(t, { calcDate: '2026-11-24' });
 
@@ -111,3 +111,66 @@ describe('уточнение ответа модели детерминиров�
     expect(r.counterparty).toBeTruthy();
   });
 });
+
+describe('разговор и вопросы о прошлом платеже (Q-44)', () => {
+  it.each([
+    ['Привет', 'SMALLTALK'],
+    ['привет, как дела?', 'SMALLTALK'],
+    ['спасибо большое', 'SMALLTALK'],
+    ['ты кто', 'SMALLTALK'],
+    ['привет, что ты умеешь', 'HELP'],
+    ['Привет, мне нужно узнать, сколько у меня был последний платеж', 'FIND_OPS'],
+    ['Мне нужно узнать, сколько денег был мой последний платеж', 'FIND_OPS'],
+    ['сколько я заплатил в последний раз', 'FIND_OPS'],
+    ['привет, оплати Гамме 300 за воду', 'PAY_NEW'],
+  ])('%s → %s', (text, intent) => {
+    expect(p(text).intent).toBe(intent);
+  });
+
+  it('«сколько был последний платёж» — последний, а не сумма', () => {
+    expect(p('Мне нужно узнать, сколько денег был мой последний платеж').selector).toBe('last');
+    expect(p('сколько ушло за последние 7 дней').selector).toBe('sum');
+  });
+
+  it('глаголы и служебные слова — не контрагент', () => {
+    for (const w of ['узнать', 'Можешь', 'мне', 'нужно узнать', 'последний платеж', 'таблицей количество отрат', 'сводку']) expect(plausibleName(w), w).toBe(false);
+    for (const w of ['Гамме', 'ООО «Бета»', 'Ромашке', 'ИП Максим', 'Павел', 'поставщику']) expect(plausibleName(w), w).toBe(true);
+    const n = refineModelNlu({ ...emptyNlu('PAY_REPEAT'), counterparty: 'узнать' }, 'Мне нужно узнать, сколько был последний платеж', { calcDate: '2026-11-24' });
+    expect(n.counterparty).toBeNull();
+  });
+});
+
+describe('«за последний месяц» — период, а не последний платёж', () => {
+  it('сводка за последний месяц', () => {
+    const n = refineModelNlu({ ...emptyNlu('FIND_OPS'), selector: 'last' }, 'Можешь мне отправить, пожалуйста, сводку за последний месяц?', { calcDate: '2026-11-24' });
+    expect(n.selector).toBe('sum');
+    expect(n.period).toEqual({ kind: 'last_n_days', n: 30, from: null, to: null });
+  });
+  it('последний платёж остаётся последним', () => {
+    const n = refineModelNlu({ ...emptyNlu('FIND_OPS'), selector: 'last' }, 'какой был последний платёж в этом месяце', { calcDate: '2026-11-24' });
+    expect(n.selector).toBe('last');
+  });
+});
+
+describe('уточнения разбора модели (Q-44)', () => {
+  const opts = { calcDate: '2026-11-24' };
+  it('акт сверки с контрагентом — документ', () => {
+    expect(refineModelNlu({ ...emptyNlu('RECONCILE'), counterparty: 'Лотосом' }, 'дай акт сверки с Лотосом', opts).intent).toBe('DOC_BUILD');
+  });
+  it('оплачен ли счёт номер 34 — сверка', () => {
+    expect(refineModelNlu({ ...emptyNlu('DOC_STATUS'), counterparty: 'оплачен' }, 'оплачен ли счёт номер 34', opts).intent).toBe('RECONCILE');
+  });
+  it('«за другой период» после документа — документ за прошлый месяц', () => {
+    const n = refineModelNlu(emptyNlu('NAVIGATE'), 'отправь за другой период', { ...opts, prevIntent: 'DOC_BUILD' });
+    expect(n.intent).toBe('DOC_BUILD');
+    expect(n.period.kind).toBe('last_month');
+  });
+  it('назначение не становится контрагентом', () => {
+    expect(refineModelNlu({ ...emptyNlu('FIND_OPS'), counterparty: 'канцтовары', purpose_query: 'канцтовары' }, 'что я платил за канцтовары', opts).counterparty).toBeNull();
+    for (const w of ['плачу', 'этого', 'за материалы', 'выгрузи']) expect(plausibleName(w), w).toBe(false);
+  });
+  it('выгрузи платежи по неделям — документ (правила)', () => {
+    expect(p('выгрузи платежи по неделям').intent).toBe('DOC_BUILD');
+  });
+});
+

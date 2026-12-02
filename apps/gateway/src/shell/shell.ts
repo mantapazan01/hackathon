@@ -93,7 +93,7 @@ export async function shellHome(gw: Gateway, s: SessionRow): Promise<ShellHome> 
       };
   }
   return {
-    client: { id: s.clientId, name: client.name, typeShort: client.type.shortName, unp: client.unp },
+    client: { id: s.clientId, name: client.name, typeShort: client.type.shortName, unp: client.unp, bankName: client.branch.name, bic: client.branch.bic },
     accounts,
     total: formatMoney(totalKopecks),
     totalKopecks,

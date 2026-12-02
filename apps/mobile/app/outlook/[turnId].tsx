@@ -56,7 +56,7 @@ export default function Outlook() {
           items={allChips(turn).map((c) => ({ label: c.label, onPress: () => (isWhy(c) ? passport() : void send(c.label, { source: 'chip', payload: c.payload })) }))}
         />
         <View style={{ flex: 1 }} />
-        <Composer onSend={(t) => (void send(t), openChat())} onVoice={() => toast('Голосовой ввод — в очереди после основы. Пока — микрофон на клавиатуре')} onAttach={() => toast()} />
+        <Composer onSend={(t, source) => (void send(t, { source }), openChat())} onAttach={() => toast()} />
       </Sheet>
     </Screen>
   );

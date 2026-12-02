@@ -127,6 +127,23 @@ export async function createGateway(cfg: GatewayConfig): Promise<GatewayApp> {
     return reply.code(202).send({ turnId });
   });
 
+  // голос (N4): запись с устройства (WAV, base64) → сервер речи на Mac → текст. Шлюз только распознаёт:
+  // текст клиент отправляет обычным сообщением с source "voice" — голосом подтвердить платёж нельзя (AT-19)
+  app.post<{ Params: { sid: string }; Body: { audio?: string } }>('/v1/sessions/:sid/voice', { bodyLimit: 12 * 1024 * 1024 }, async (req, reply) => {
+    const s = sessionOf(req, reply);
+    if (!s) return reply;
+    const audio = typeof req.body?.audio === 'string' ? Buffer.from(req.body.audio, 'base64') : null;
+    if (!audio || audio.length < 44 || audio.toString('ascii', 0, 4) !== 'RIFF') return err(reply, 400, 'bad_audio', 'Нужна запись WAV');
+    try {
+      const r = await fetch(`${cfg.speechUrl}/transcribe`, { method: 'POST', headers: { 'content-type': 'audio/wav' }, body: audio, signal: AbortSignal.timeout(20000) });
+      if (!r.ok) return err(reply, 503, 'speech_unavailable', 'Распознавание речи недоступно');
+      const j = (await r.json()) as { text?: string; ms?: number };
+      return { text: (j.text ?? '').trim(), ms: j.ms ?? null };
+    } catch {
+      return err(reply, 503, 'speech_unavailable', 'Распознавание речи недоступно');
+    }
+  });
+
   app.get<{ Params: { sid: string }; Querystring: { lastEventId?: string } }>('/v1/sessions/:sid/events', async (req, reply) => {
     const s = sessionOf(req, reply);
     if (!s) return reply;
@@ -144,7 +161,12 @@ export async function createGateway(cfg: GatewayConfig): Promise<GatewayApp> {
     res.write(`retry: 1500\n: connected\n\n`);
     for (const e of gw.bus.since(s.id, last)) send(e);
     const unsub = gw.bus.subscribe(s.id, send);
-    const ping = setInterval(() => res.write(`: ping\n\n`), 15000);
+    // состояние модели могло смениться, пока клиента не было на связи (перезапуск шлюза, прогрев модели) — дошлём текущее
+    const health = gw.health() as unknown as Record<string, unknown>;
+    const seen = gw.bus.lastOf(s.id, 'system.health');
+    if (!seen || seen.llm !== health.llm || seen.bank !== health.bank) gw.bus.emit(s.id, null, 'system.health', health as never);
+    // живой сигнал для сторожа клиента (событие без id — не сохраняется и не сдвигает Last-Event-ID)
+    const ping = setInterval(() => res.write(`event: ping\ndata: {}\n\n`), 10000);
     req.raw.on('close', () => {
       clearInterval(ping);
       unsub();

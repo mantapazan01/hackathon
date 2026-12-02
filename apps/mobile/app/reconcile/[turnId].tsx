@@ -14,7 +14,6 @@ import { Fin } from '../../src/dk/fin';
 import { allBlocks, allChips } from '../../src/state/chat';
 import { useSession } from '../../src/state/session';
 import { ICONS } from '../../src/theme/icons';
-import { toast } from '../../src/ui/toast';
 
 export default function Reconcile() {
   const { turnId } = useLocalSearchParams<{ turnId: string }>();
@@ -115,7 +114,7 @@ export default function Reconcile() {
             </Tx>
           ) : null}
           <View style={{ flex: 1 }} />
-          <Composer onSend={(t) => void send(t)} onVoice={() => toast('Голосовой ввод — в очереди после основы. Пока — микрофон на клавиатуре')} onAttach={() => openChat()} />
+          <Composer onSend={(t, source) => void send(t, { source })} onAttach={() => openChat()} />
         </Sheet>
       )}
     </Screen>

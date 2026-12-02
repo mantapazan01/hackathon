@@ -4,7 +4,7 @@
  */
 import * as SecureStore from 'expo-secure-store';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import EventSource from 'react-native-sse';
 import { isConfirmWord, isDeclineWord, type ConfirmationCard } from '@app/shared';
 import { loadOrCreateKey, registerKey, type DeviceKey } from '../keys/keys';
@@ -119,24 +119,37 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const esRef = useRef<EventSource<string> | null>(null);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const msgN = useRef(0);
+  const seen = useRef(0);
+  const sidRef = useRef<string | null>(null);
 
   useEffect(() => {
     lastId.current = chat.lastEventId;
   }, [chat.lastEventId]);
 
   const connect = useCallback((sid: string) => {
+    sidRef.current = sid;
+    if (retry.current) clearTimeout(retry.current);
     esRef.current?.removeAllEventListeners();
     esRef.current?.close();
     const url = `${gatewayUrl()}/v1/sessions/${sid}/events?lastEventId=${lastId.current}`;
     const es = new EventSource<string>(url, { pollingInterval: 0, timeout: 0, headers: { 'Last-Event-ID': String(lastId.current) } });
     esRef.current = es;
-    es.addEventListener('open', () => setConnected(true));
+    seen.current = Date.now();
+    es.addEventListener('open', () => {
+      seen.current = Date.now();
+      setConnected(true);
+    });
+    // шлюз шлёт ping раз в 10 с: по нему сторож понимает, что поток жив
+    es.addEventListener('ping' as never, () => {
+      seen.current = Date.now();
+    });
     for (const t of EVENT_TYPES) {
       es.addEventListener(t, (ev: { data?: string | null; lastEventId?: string | null }) => {
         if (!ev.data) return;
         try {
           const data = JSON.parse(ev.data);
           const id = Number(ev.lastEventId ?? 0);
+          seen.current = Date.now();
           dispatch({ type: 'event', e: { id, event: t, data } });
         } catch {
           /* битое событие */
@@ -160,6 +173,27 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  // Сторож потока (NFR-11): поток мог закрыться «тихо» (перезапуск шлюза, туннель, сон телефона) — библиотека
+  // тогда не сообщает ни об ошибке, ни о закрытии. Нет ни события, ни ping 25 с — переподключаемся с Last-Event-ID;
+  // вернулись из фона и тишина дольше 12 с — сразу.
+  useEffect(() => {
+    const check = (limit: number) => {
+      const sid = sidRef.current;
+      if (sid && esRef.current && Date.now() - seen.current > limit) {
+        setConnected(false);
+        connect(sid);
+      }
+    };
+    const t = setInterval(() => check(25000), 5000);
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st === 'active') check(12000);
+    });
+    return () => {
+      clearInterval(t);
+      sub.remove();
+    };
+  }, [connect]);
 
   const begin = useCallback(
     async (info: SessionInfo, k: DeviceKey) => {
@@ -232,7 +266,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    sidRef.current = null;
+    if (retry.current) clearTimeout(retry.current);
+    esRef.current?.removeAllEventListeners();
     esRef.current?.close();
+    esRef.current = null;
     await storeSet(null);
     setSession(null);
     setThread(null);

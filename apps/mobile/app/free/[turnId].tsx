@@ -110,7 +110,7 @@ export default function Free() {
           </Tx>
         ))}
         <View style={{ flex: 1 }} />
-        <Composer onSend={(t) => (void send(t), openChat())} onVoice={() => toast('Голосовой ввод — в очереди после основы. Пока — микрофон на клавиатуре')} onAttach={() => toast()} />
+        <Composer onSend={(t, source) => (void send(t, { source }), openChat())} onAttach={() => toast()} />
       </Sheet>
     </Screen>
   );

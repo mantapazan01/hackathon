@@ -4,7 +4,7 @@
  */
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AccessibilityInfo, Animated, Easing, PanResponder, Platform, StyleSheet, View } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient as SvgLinear, Path, Stop, Text as SvgText } from 'react-native-svg';
 import { daysBetween } from '@app/shared';
@@ -234,21 +234,69 @@ export function SwipeSign({ phase, lockedLabel, onComplete, onLockedPress }: { p
     void AccessibilityInfo.isReduceMotionEnabled().then(setReduce);
   }, []);
   const full = phase === 'sending' || phase === 'done' || phase === 'confirm';
+  // смена состояния (замок → «проведите» → «подтвердите» → «отправляю» → «принят»): старая надпись и знак
+  // гаснут, новые в то же время проявляются (перекрёстно), без кадра пустоты и без скачка цвета
+  const swap = useRef(new Animated.Value(1)).current;
+  const [faces, setFaces] = useState<{ cur: SwipePhase; prev: SwipePhase | null }>({ cur: phase, prev: null });
+  if (faces.cur !== phase) setFaces({ cur: phase, prev: faces.cur });
+  useLayoutEffect(() => {
+    if (!faces.prev) return;
+    swap.setValue(0);
+    // только JS-драйвер: swap перемножается с позицией ручки (x, JS) — смешение драйверов роняет приложение на телефоне
+    const a = Animated.timing(swap, { toValue: 1, duration: 380, easing: SOFT_OUT, useNativeDriver: false });
+    a.start(({ finished }) => finished && setFaces((f) => (f.prev ? { cur: f.cur, prev: null } : f)));
+    return () => a.stop();
+  }, [faces, swap]);
+  // замок снят: ручка плавно светлеет и один раз «подмигивает» вправо — подсказка, что можно вести
+  const unlock = useRef(new Animated.Value(phase === 'locked' ? 0 : 1)).current;
+  const wasLocked = useRef(phase === 'locked');
+  const nudge = useRef<Animated.CompositeAnimation | null>(null);
   useEffect(() => {
-    if (full) Animated.timing(x, { toValue: max, duration: 300, easing: Easing.bezier(0.23, 1, 0.32, 1), useNativeDriver: false }).start();
-    else Animated.spring(x, { toValue: 0, damping: 20, stiffness: 220, useNativeDriver: false }).start();
+    const locked = phase === 'locked';
+    Animated.timing(unlock, { toValue: locked ? 0 : 1, duration: 320, easing: SOFT_OUT, useNativeDriver: false }).start();
+    if (wasLocked.current && phase === 'ready' && !reduce) {
+      nudge.current = Animated.sequence([
+        Animated.delay(420),
+        Animated.timing(x, { toValue: 22, duration: 260, easing: SOFT_OUT, useNativeDriver: false }),
+        Animated.spring(x, { toValue: 0, damping: 18, stiffness: 170, mass: 1, useNativeDriver: false }),
+      ]);
+      nudge.current.start(() => (nudge.current = null));
+    }
+    wasLocked.current = locked;
+  }, [phase, unlock, x, reduce]);
+  useEffect(() => {
+    if (full) Animated.timing(x, { toValue: max, duration: 520, easing: SOFT_OUT, useNativeDriver: false }).start();
+    else Animated.spring(x, { toValue: 0, damping: 24, stiffness: 120, mass: 1, useNativeDriver: false }).start();
   }, [full, max, x]);
+  const from = useRef(0); // где была ручка в момент касания (если ещё возвращалась — ведём от этого места, без рывка)
+  const armed = useRef(false); // ручка прошла порог: отпустите — подпишется (лёгкий щелчок под пальцем)
   const pan = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 3,
+      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 2,
       onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: () => {
-        if (live.current.phase === 'ready' && NATIVE) void Haptics.selectionAsync();
+        armed.current = false;
+        if (live.current.phase !== 'ready') return;
+        // палец главнее подсказки: «подмигивание» ручки (даже если оно ещё в паузе перед стартом) гасим сразу
+        nudge.current?.stop();
+        nudge.current = null;
+        x.stopAnimation((v) => (from.current = Math.max(0, v)));
+        if (NATIVE) void Haptics.selectionAsync();
       },
       onPanResponderMove: (_e, g) => {
         if (live.current.phase !== 'ready') return;
-        x.setValue(Math.max(0, Math.min(live.current.max, g.dx)));
+        const m = live.current.max;
+        const raw = from.current + g.dx;
+        // у краёв — мягкое сопротивление, а не жёсткий упор
+        const d = raw < 0 ? -rubberBand(-raw, 24) : raw > m ? m + rubberBand(raw - m, 18) : raw;
+        x.setValue(Math.max(-8, d));
+        const over = raw >= m * PASS;
+        if (over !== armed.current) {
+          armed.current = over;
+          if (over && NATIVE) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        }
       },
       onPanResponderRelease: (_e, g) => {
         const { phase: ph, max: m } = live.current;
@@ -257,25 +305,36 @@ export function SwipeSign({ phase, lockedLabel, onComplete, onLockedPress }: { p
           return;
         }
         if (ph !== 'ready') return;
-        if (g.dx >= m * 0.88 || g.vx > 1.2) {
-          if (NATIVE) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-          Animated.timing(x, { toValue: m, duration: 140, useNativeDriver: false }).start(() => live.current.onComplete());
-        } else Animated.spring(x, { toValue: 0, damping: 18, stiffness: 240, useNativeDriver: false }).start();
+        const raw = from.current + g.dx;
+        // порог мягче: 70 % дорожки или уверенный бросок с трети — подпись срабатывает с первого раза
+        if (raw >= m * PASS || (g.vx > 0.5 && raw > m * 0.3)) {
+          if (NATIVE) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+          // ручка доезжает до конца примерно с той скоростью, с какой её отпустили, и мягко садится. Не пружиной:
+          // та «доползает» последние пиксели почти секунду, и кажется, что свайп не сработал
+          const rest = Math.max(0, m - Math.min(raw, m));
+          const ms = Math.round(Math.min(260, Math.max(120, rest / Math.max(0.8, g.vx))));
+          Animated.timing(x, { toValue: m, duration: ms, easing: Easing.out(Easing.cubic), useNativeDriver: false }).start(() => live.current.onComplete());
+        } else Animated.spring(x, { toValue: 0, velocity: g.vx, damping: 22, stiffness: 140, mass: 1, useNativeDriver: false }).start();
       },
-      onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: false }).start(),
+      onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, damping: 22, stiffness: 140, useNativeDriver: false }).start(),
     }),
   ).current;
-  const fillW = full ? '100%' : Animated.add(x, KNOB + 8);
-  const fillOp = phase === 'ready' ? x.interpolate({ inputRange: [0, 4], outputRange: [0, 1], extrapolate: 'clamp' }) : full ? 1 : 0;
-  const labelOp = x.interpolate({ inputRange: [0, 130], outputRange: [1, 0], extrapolate: 'clamp' });
-  const label =
-    phase === 'locked' ? lockedLabel : phase === 'ready' ? 'Проведите, чтобы подписать' : phase === 'confirm' ? 'Подтвердите подпись' : phase === 'sending' ? 'Отправляю в банк…' : phase === 'done' ? 'Принят банком' : 'В банке ничего не создано';
-  const dark = phase === 'sending' || phase === 'done' || phase === 'confirm';
+  // заливка всегда идёт за ручкой (без прыжка к 100 %): в конце x = max, и она ровно во всю дорожку
+  const fillW = Animated.add(x.interpolate({ inputRange: [0, 1], outputRange: [0, 1], extrapolateLeft: 'clamp' }), KNOB + 8);
+  const fillOp = phase === 'ready' || full ? x.interpolate({ inputRange: [0, 24], outputRange: [0, 1], extrapolate: 'clamp' }) : 0;
+  const labelOp = x.interpolate({ inputRange: [0, 150], outputRange: [1, 0], extrapolate: 'clamp' });
+  const fadeOut = swap.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
+  const label = (ph: SwipePhase) =>
+    ph === 'locked' ? lockedLabel : ph === 'ready' ? 'Проведите, чтобы подписать' : ph === 'confirm' ? 'Подтвердите подпись' : ph === 'sending' ? 'Отправляю в банк…' : ph === 'done' ? 'Принят банком' : 'В банке ничего не создано';
+  const isDark = (ph: SwipePhase) => ph === 'sending' || ph === 'done' || ph === 'confirm';
+  const right = (ph: SwipePhase) => ph === 'done' || ph === 'confirm';
+  const icon = (ph: SwipePhase) => (ph === 'sending' ? <Spinner /> : <Ico d={ph === 'done' ? CHECK : ph === 'locked' ? LOCK : SEAL} size={24} c={C.ink} sw={2.1} />);
+  const shownFaces = faces.prev && faces.prev !== phase ? [faces.prev, phase] : [phase];
   return (
     <View
       accessible
       accessibilityRole="adjustable"
-      accessibilityLabel={phase === 'ready' ? 'Проведите вправо, чтобы подписать и отправить платёж' : label}
+      accessibilityLabel={phase === 'ready' ? 'Проведите вправо, чтобы подписать и отправить платёж' : label(phase)}
       accessibilityActions={[{ name: 'activate', label: phase === 'ready' ? 'Подписать' : 'Что нужно отметить' }]}
       onAccessibilityAction={() => (phase === 'ready' ? onComplete() : phase === 'locked' ? onLockedPress() : undefined)}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
@@ -289,14 +348,43 @@ export function SwipeSign({ phase, lockedLabel, onComplete, onLockedPress }: { p
         <LinearGradient colors={['rgba(16,120,104,.5)', '#2FD3B0']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />
         <View style={{ position: 'absolute', top: 0, left: 20, right: 20, height: 1, backgroundColor: 'rgba(255,255,255,.3)' }} />
       </Animated.View>
-      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', paddingLeft: phase === 'done' || phase === 'confirm' ? 0 : 56, paddingRight: phase === 'done' || phase === 'confirm' ? 56 : 0, opacity: phase === 'ready' ? labelOp : 1 }]}>
-        <Tx size={16} w={500} c={dark ? C.ink : phase === 'locked' ? C.ter : phase === 'declined' ? C.sec : C.text} lines={1}>
-          {label}
-        </Tx>
-      </Animated.View>
+      {shownFaces.map((ph) => {
+        const fade = ph === phase ? swap : fadeOut;
+        return (
+          <Animated.View
+            key={ph}
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              { alignItems: 'center', justifyContent: 'center', paddingLeft: right(ph) ? 0 : 56, paddingRight: right(ph) ? 56 : 0, opacity: ph === 'ready' ? Animated.multiply(labelOp, fade) : fade },
+            ]}
+          >
+            <Tx size={16} w={500} c={isDark(ph) ? C.ink : ph === 'locked' ? C.ter : ph === 'declined' ? C.sec : C.text} lines={1}>
+              {label(ph)}
+            </Tx>
+          </Animated.View>
+        );
+      })}
       {phase !== 'declined' ? (
-        <Animated.View style={{ position: 'absolute', left: 4, top: 3, transform: [{ translateX: x }], opacity: phase === 'locked' ? 0.5 : 1 }}>
-          <Knob size={KNOB}>{phase === 'sending' ? <Spinner /> : <Ico d={phase === 'done' ? CHECK : phase === 'locked' ? LOCK : SEAL} size={24} c={C.ink} sw={2.1} />}</Knob>
+        <Animated.View style={{ position: 'absolute', left: 4, top: 3, transform: [{ translateX: x }], opacity: unlock.interpolate({ inputRange: [0, 1], outputRange: [0.5, 1] }) }}>
+          <Knob size={KNOB}>
+            <View style={{ width: 26, height: 26 }}>
+              {shownFaces.map((ph) => {
+                const cur = ph === phase;
+                return (
+                  <Animated.View
+                    key={ph}
+                    style={[
+                      StyleSheet.absoluteFill,
+                      { alignItems: 'center', justifyContent: 'center', opacity: cur ? swap : fadeOut, transform: [{ scale: swap.interpolate({ inputRange: [0, 1], outputRange: cur ? [0.7, 1] : [1, 0.7] }) }] },
+                    ]}
+                  >
+                    {icon(ph)}
+                  </Animated.View>
+                );
+              })}
+            </View>
+          </Knob>
         </Animated.View>
       ) : null}
       {!reduce && phase === 'ready' ? <Shimmer /> : null}
@@ -304,6 +392,11 @@ export function SwipeSign({ phase, lockedLabel, onComplete, onLockedPress }: { p
   );
 }
 
+/** Доля дорожки, после которой отпущенная ручка подписывает. */
+const PASS = 0.7;
+const SOFT_OUT = Easing.bezier(0.22, 1, 0.36, 1);
+/** Резиновое сопротивление: чем дальше за край, тем туже (не больше lim). */
+const rubberBand = (d: number, lim: number) => (1 - 1 / ((d * 0.5) / lim + 1)) * lim;
 const CHECK = ['M5 12.5l4.5 4.5L19 7.5'];
 /** Печать: круг с галочкой — «подпись готова». */
 const SEAL = ['M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z', 'M8.5 12.2l2.4 2.4 4.6-4.8'];

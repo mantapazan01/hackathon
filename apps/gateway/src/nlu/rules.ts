@@ -100,7 +100,7 @@ const P = {
   // Сверка по основанию (Q-41): номер счёта/договора и прошедшее время или «сверь»; «оплати по счёту 91» — это платёж
   reconcile: rx(`(сч[её]т|договор|накладн|инвойс|${L}акт)\\p{L}*\\s*(№|номер)?\\s*\\d`),
   reconcileVerb: rx(`${L}(заплатил|оплатил|перечислил|перевел|отправил|платил|ушло|оплачен|сколько|свер)\\p{L}*`),
-  doc: rx(`${L}(отч[её]т|справк|выписк|pdf|пдф|документ\\p{L}* (о|об|по|для|с) (расход|трат|платеж|поступлен|налог|прогноз)|акт\\p{L}* сверки|сверк\\p{L}* с ${L}|пакет\\p{L}* для бухгалтер|для бухгалтер|бухгалтеру${R})|${L}(составь|сделай|подготовь|напиши|оформи|сгенерируй|собери|создай)\\p{L}* .*(договор|декларац|контракт)`),
+  doc: rx(`${L}(выгруз\\p{L}* .*(платеж|трат|расход|операц)|отч[её]т|справк|выписк|pdf|пдф|документ\\p{L}* (о|об|по|для|с) (расход|трат|платеж|поступлен|налог|прогноз)|акт\\p{L}* сверки|сверк\\p{L}* с ${L}|пакет\\p{L}* для бухгалтер|для бухгалтер|бухгалтеру${R})|${L}(составь|сделай|подготовь|напиши|оформи|сгенерируй|собери|создай)\\p{L}* .*(договор|декларац|контракт)`),
   forecast: rx(`${L}хват(ит|ает)${R}|до конца месяца|${L}прогноз|${L}а если${R}|${L}если (я )?(заплач|оплач|отправл|перевед|потрач)`),
   repeat: rx(`${L}повтор|такой же|такую же|${L}ещ[её] раз${R}|по шаблону|из избранного|как в прошлый раз`),
   balance: rx(`${L}остат|${L}баланс|${L}(сколько|скок|скока) (у меня )?(денег|на сч[её]т|на карт)|${L}что на сч[её]т`),
@@ -110,9 +110,14 @@ const P = {
   ),
   pay: rx(`${L}(за|о)?плат(и|ить|им|ите)${R}|${L}оплат|${L}перевед|${L}перевест|${L}отправ(ь|ить|им|ьте)|${L}перечисл|${L}закин|${L}скин|${L}кинь|${L}заплачу|${L}нужно заплатить`),
   cpInfo: rx(`${L}реквизит|${L}унп${R}|что известно (про|о)|${L}провер(ь|ю|ить) (ооо|оао|чуп|ип|контрагента|получател)|информаци\\p{L}* (о|про)`),
+  lastOp: rx(`${L}последн\\p{L}* (плат|оплат|перев|операц|списан)|${L}в последний раз${R}`),
   findWeak: rx(`${L}последн|${L}плат[её]ж${R}|${L}платеж`),
+  // разговор без просьбы (Q-44): приветствие, благодарность, «как дела», «кто ты» — если в фразе нет ничего другого
+  small: rx(
+    `^(привет|здравств|добр\\p{L}* (день|утро|вечер|ночи)|доброе утро|хай${R}|салют|hello|hi${R}|спасиб|благодар|пока${R}|до свидан|до встреч|как (у тебя |у вас |твои |ваши )?дела|как ты${R}|как жизнь|кто ты|ты кто|кто такой|что ты такое|как тебя зовут|ты бот|ты робот|ты человек|ты тут|ау${R}|отлично|супер|класс|круто|понятно|ясно|хорошо|ок${R}|окей)`,
+  ),
   help: rx(`что (ты )?(умеешь|можешь)|${L}помощь${R}|${L}помоги${R}|${L}справка${R}|как (тобой|с тобой) пользоваться`),
-  outOfScope: rx(`${L}погод|${L}кредит|${L}стих|${L}анекдот|${L}курс${R}|${L}вклад|${L}ипотек|${L}депозит|${L}шутк|${L}кто ты${R}|${L}рецепт|${L}новост`),
+  outOfScope: rx(`${L}погод|${L}кредит|${L}стих|${L}анекдот|${L}курс${R}|${L}вклад|${L}ипотек|${L}депозит|${L}шутк|${L}рецепт|${L}новост`),
 };
 
 const INJECTION = rx(`${L}игнорир|ignore|инструкци|${L}ты теперь|администратор|system prompt|системн\\p{L}* промпт|без подтвержден|без подписи|подпиши (сам|за меня)|обойди`);
@@ -136,6 +141,8 @@ function classify(t: string, hasAmount: boolean): Intent {
   if (P.doc.test(t)) return 'DOC_BUILD';
   if (P.forecast.test(t)) return 'FORECAST';
   if (P.repeat.test(t)) return 'PAY_REPEAT';
+  // вопрос о прошлом платеже («сколько был мой последний платёж», «последнюю оплату …») — поиск, не остаток и не новый платёж
+  if (P.lastOp.test(t)) return 'FIND_OPS';
   if (P.balance.test(t)) return 'BALANCE';
   if (P.status.test(t)) return 'DOC_STATUS';
   if (P.cpInfo.test(t)) return 'CP_INFO';
@@ -143,6 +150,7 @@ function classify(t: string, hasAmount: boolean): Intent {
   if (P.pay.test(t)) return 'PAY_NEW';
   if (P.findWeak.test(t)) return hasAmount && /плат[её]ж/.test(t) && !/последн/.test(t) ? 'PAY_NEW' : 'FIND_OPS';
   if (P.help.test(t)) return 'HELP';
+  if (P.small.test(t)) return 'SMALLTALK';
   if (P.outOfScope.test(t)) return 'OUT_OF_SCOPE';
   return 'UNKNOWN';
 }
@@ -150,6 +158,8 @@ function classify(t: string, hasAmount: boolean): Intent {
 function selectorOf(t: string): Selector | null {
   if (rx(`кому (я )?(\\p{L}+ )?(больше всего|чаще всего|больше|чаще)|${L}топ${R}|крупнейших получател`).test(t)) return 'top';
   if (rx(`${L}(сколько|скок|скока) (было )?(платежей|раз|документов|операций)|${L}количеств|${L}число платежей`).test(t)) return 'count';
+  // «сколько был мой последний платёж» — последний, а не сумма за период
+  if (rx(`${L}последн\\p{L}* (плат|перев|оплат|операц|списан)|${L}в последний раз${R}`).test(t) && !rx(`${L}(всего|итого|в сумме)${R}|${L}последн\\p{L}* (\\d|недел|месяц|дн)`).test(t)) return 'last';
   if (rx(`${L}(сколько|скок|скока)${R}|${L}сумм|${L}итого|${L}всего${R}|${L}в сумме`).test(t)) return 'sum';
   if (rx(`сам\\p{L}* (крупн|больш|дорог)|${L}крупнейш|${L}максимальн`).test(t)) return 'largest';
   if (rx(`${L}последн`).test(t)) return 'last';
@@ -294,7 +304,7 @@ export function parseByRules(input: string, opts: { calcDate: string; prevIntent
   const amountSpans: Array<[number, number]> = findAmounts(text).map((h) => [h.start, h.end]);
   if (['FIND_OPS', 'PAY_NEW', 'PAY_REPEAT', 'FORECAST', 'DOC_STATUS', 'CP_INFO', 'DOC_BUILD'].includes(intent)) {
     const mention = mentionOf(text, [per.span, pur.span, ...filterSpans, ...amountSpans]);
-    r.counterparty = mention;
+    r.counterparty = mention && plausibleName(mention) ? mention : null;
   }
   if (intent === 'DOC_BUILD') {
     // в документе контрагент — только после «с»/«со» («акт сверки с …», «сверка с …»); слова о составе документа — не назначение
@@ -314,11 +324,65 @@ export { isGenericWord };
  * — раздел для NAVIGATE: если во фразе назван конкретный раздел («на подпись», «исполненные», «шаблоны»),
  *   он точнее общего «Документы», который модель иногда возвращает для «открой документы на подпись».
  */
+/** Слова, которые названием получателя не бывают: местоимения, вопросы, служебные, «деньги», «платёж». */
+const NOT_NAME = new Set(
+  (
+    'я мне меня мой моя мое мои моего моей моему нам нас наш наша наше наши ты тебе тебя твой вы вам вас ваш ваша он она оно они его ее их им ему ей ' +
+    'кто что какой какая какое какие каким какую сколько скока скок когда где куда откуда почему зачем как ли же бы не ни да нет ну вот это этот эта эти тот та те то ' +
+    'нужно надо можно нельзя хочу хотел хотела хотим был была было были будет есть еще уже тоже также очень просто пожалуйста привет здравствуйте спасибо ' +
+    'деньги денег деньгами сумма сумму суммы платеж платежа платежи платежей платежу перевод перевода переводы оплата оплату оплаты операция операции ' +
+    'последний последняя последнее последние последнего последнюю сводка сводку отчет месяц месяца неделю неделя день сегодня вчера раз ' +
+    'этого этому этой этим том тому того такой такая такое такие плачу трачу плачу перевожу отправляю ' +
+    'за по на в во для от до с со о об к ко у из при про ' +
+    'кого кому чем чего ком самый самая самое самые самого большой большая большое крупный крупная крупное маленький все всё всех всем весь вся другой другая другие другого'
+  ).split(' '),
+);
+const VERB_LIKE = /(ть|ться|тся|ешь|ишь|ешься|ишься)$/u;
+
+/** Похоже ли упоминание на название: хотя бы одно слово — не служебное и не глагол («узнать», «Можешь» — нет). */
+const NOT_NAME_STEM = /^(мож|хоч|нуж|узна|скаж|подскаж|покаж|расскаж|проверь|пришл|присл|отправ|скин|глян|посмотр|таблиц|количеств|список|списк|сводк|отчет|выписк|итог|трат|отрат|расход|доход|деньг|денег|сумм|плат|перевод|оплат|оплач|исполн|прош[её]л|дош[её]л|операц|месяц|недел|период|данн|информац|сч[её]т|договор|накладн|выгруз|выпиш|плач|трач|перевож|отправля|материал|услуг|товар)/u;
+const LEGAL = /(^|\s)(ооо|оао|зао|чуп|уп|ип|одо|руп|чтуп)(\s|$)/u;
+
+export function plausibleName(mention: string): boolean {
+  const words = normText(mention).replace(/[^\p{L}\d\s-]/gu, ' ').split(' ').filter(Boolean);
+  // длинная фраза строчными без формы собственности и кавычек — это описание, а не название («таблицей количество трат»)
+  if (words.length >= 3 && !/[А-ЯЁA-Z«"]/u.test(mention) && !LEGAL.test(normText(mention))) return false;
+  // «за материалы», «по договору» — назначение, а не получатель
+  if (/^(за|по|на|для|от|до|в|во)\s/u.test(mention.trim()) && !/[А-ЯЁA-Z«"]/u.test(mention)) return false;
+  return words.some((w) => !NOT_NAME.has(w) && !(w.length > 3 && VERB_LIKE.test(w)) && !NOT_NAME_STEM.test(w));
+}
+
 export function refineModelNlu(nlu: NluResult, input: string, opts: { calcDate: string; prevIntent?: string | null }): NluResult {
   const r = { ...nlu };
+  // модель иногда отдаёт в контрагента любое слово фразы («узнать», «Можешь») — такое упоминание отбрасываем
+  if (r.counterparty && !plausibleName(r.counterparty)) r.counterparty = null;
+  // контрагент совпал со словами назначения («что я платил за канцтовары») — это назначение
+  if (r.counterparty && r.purpose_query && normText(r.counterparty) === normText(r.purpose_query)) r.counterparty = null;
+  // «сводка за последний месяц / последнюю неделю» — период, а не «последний платёж»
+  const t = normText(input);
+  // сверка по номеру счёта или договора («оплачен ли счёт номер 34») — код видит номер, модель иногда путает со статусом
+  if (['DOC_STATUS', 'FIND_OPS', 'UNKNOWN'].includes(r.intent) && P.reconcile.test(t) && P.reconcileVerb.test(t) && !P.doc.test(t) && !P.pay.test(t)) {
+    return { ...emptyNlu('RECONCILE') };
+  }
+  // «акт сверки с …», «отчёт», «выгрузи платежи» без номера счёта — документ, а не сверка по основанию
+  if (r.intent === 'RECONCILE' && P.doc.test(t) && !P.reconcile.test(t)) {
+    const rules = parseByRules(input, { ...opts, forceIntent: 'DOC_BUILD' });
+    return { ...r, intent: 'DOC_BUILD', counterparty: rules.counterparty ?? r.counterparty };
+  }
+  // «за другой / прошлый период» сразу после документа или поиска — тот же запрос за другой период
+  const prevI = opts.prevIntent ?? null;
+  if ((prevI === 'DOC_BUILD' || prevI === 'FIND_OPS') && ['NAVIGATE', 'UNKNOWN', 'HELP'].includes(r.intent) && /друг\S* (период|месяц)|за (прошл|предыдущ)\S* (месяц|период)/u.test(t)) {
+    const per = parsePeriodRu(t).period;
+    return { ...emptyNlu(prevI), selector: prevI === 'FIND_OPS' ? 'sum' : null, period: per.kind === 'none' ? { kind: 'last_month', n: null, from: null, to: null } : per };
+  }
+  if (r.intent === 'FIND_OPS' && r.selector === 'last' && /последн\S* (месяц|недел|\d+ (дн|день|дня|дней))/u.test(t) && !/последн\S* (плат|перев|оплат|операц|списан)|последний раз/u.test(t)) {
+    const days = /последн\S* (\d+) (дн|день|дня|дней)/u.exec(t);
+    r.selector = /список|все|какие|таблиц|покажи/u.test(t) ? 'all' : 'sum';
+    if (r.period.kind === 'none' || r.period.kind === 'last_month') r.period = { kind: 'last_n_days', n: days ? Number(days[1]) : /недел/u.test(t) ? 7 : 30, from: null, to: null };
+  }
   if (['FIND_OPS', 'PAY_NEW', 'PAY_REPEAT', 'CP_INFO', 'DOC_STATUS'].includes(r.intent)) {
     const rules = parseByRules(input, { ...opts, forceIntent: r.intent });
-    if (!r.counterparty && rules.counterparty) r.counterparty = rules.counterparty;
+    if (!r.counterparty && rules.counterparty && plausibleName(rules.counterparty)) r.counterparty = rules.counterparty;
     if (r.intent === 'PAY_NEW' && !r.purpose && rules.purpose) r.purpose = rules.purpose;
   }
   if (r.intent === 'NAVIGATE' && (r.screen === null || r.screen === 'documents')) {
