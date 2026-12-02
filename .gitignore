@@ -1,0 +1,21 @@
+node_modules/
+.expo/
+dist/
+web-build/
+*.log
+.DS_Store
+.env
+apps/mobile/.env
+
+# локальные модели и окружение — большие, не в git
+models/
+.venv/
+__pycache__/
+
+# данные организаторов и нагрузочные — не в git (tz/20, правило 1)
+data/bank-org/
+data/bank-load/
+
+# базы, снимки, замеры
+var/
+!var/.gitkeep

@@ -1,0 +1,23 @@
+{
+  "name": "@app/gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Шлюз агента: разбор, оркестратор (только чтение банка), правила, прогноз, рендер, объяснения, карточки, Submitter, журнал (tz/05, tz/08)",
+  "main": "src/app.ts",
+  "exports": { ".": "./src/app.ts" },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts"
+  },
+  "dependencies": {
+    "@app/shared": "workspace:*",
+    "@fastify/static": "^8.2.0",
+    "better-sqlite3": "^12.0.0",
+    "fastify": "^5.6.0",
+    "tweetnacl": "^1.0.3"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.13"
+  }
+}

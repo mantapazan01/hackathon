@@ -1,0 +1,224 @@
+/**
+ * Клиент модели разбора: OpenAI-совместимый /v1/chat/completions (LM Studio или mlx_lm.server).
+ * Контракт tz/08-agent-core.md, 2.1: response_format json_schema strict, temperature 0, max_tokens 256, таймаут 6 с,
+ * рассуждения выключены, ПАРАМЕТР tools НЕ ПЕРЕДАЁТСЯ НИКОГДА (INV-5).
+ * Проверка ответа кодом — 2.2. Здоровье — tz/11-models.md, 5.3.
+ */
+import { DOC_PLAN_JSON_SCHEMA, NLU_JSON_SCHEMA, NluResultSchema, digitsPresent, validateDocPlan, type DocPlan, type NluResult } from '@app/shared';
+import { DOC_PLAN_PROMPT, SYSTEM_PROMPT, userPrompt } from './prompt';
+
+export interface ModelConfig {
+  baseUrl: string;
+  model: string | null;
+  timeoutMs: number;
+  enabled: boolean;
+}
+
+export type ModelOutcome =
+  | { ok: true; nlu: NluResult; latencyMs: number; modelId: string }
+  | { ok: false; reason: 'disabled' | 'down' | 'timeout' | 'http' | 'invalid_json' | 'schema' | 'think' | 'rejected'; detail?: string; latencyMs: number };
+
+/** Тело запроса к модели. Вынесено отдельно, чтобы тест UT-nlu-prompt проверял: нет tools, нет данных банка. */
+export function buildModelRequest(cfg: ModelConfig, text: string, calcDate: string, prevIntent: string | null) {
+  return {
+    // без LLM_MODEL поле не передаём: mlx_lm.server иначе может попытаться загрузить модель по имени (сеть запрещена)
+    ...(cfg.model ? { model: cfg.model } : {}),
+    temperature: 0,
+    max_tokens: 256,
+    stream: false,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: userPrompt(text, calcDate, prevIntent) },
+    ],
+    response_format: { type: 'json_schema', json_schema: { name: 'nlu', strict: true, schema: NLU_JSON_SCHEMA } },
+    chat_template_kwargs: { enable_thinking: false },
+  };
+}
+
+/**
+ * Запрос плана документа (Q-42): тот же контракт — без tools, без данных банка; в пользовательской части только
+ * текст, расчётная дата и прошлое намерение. Ответ — только перечисления (DOC_PLAN_JSON_SCHEMA).
+ */
+export function buildDocPlanRequest(cfg: ModelConfig, text: string, calcDate: string, prevIntent: string | null) {
+  return {
+    ...(cfg.model ? { model: cfg.model } : {}),
+    temperature: 0,
+    max_tokens: 64,
+    stream: false,
+    messages: [
+      { role: 'system', content: DOC_PLAN_PROMPT },
+      { role: 'user', content: userPrompt(text, calcDate, prevIntent) },
+    ],
+    response_format: { type: 'json_schema', json_schema: { name: 'doc_plan', strict: true, schema: DOC_PLAN_JSON_SCHEMA } },
+    chat_template_kwargs: { enable_thinking: false },
+  };
+}
+
+export type DocPlanOutcome = { ok: true; plan: DocPlan; latencyMs: number } | { ok: false; reason: string; latencyMs: number };
+
+const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[\s\u00a0]+/g, ' ').trim();
+
+/** Проверка ответа модели кодом (tz/08, 2.2). null — принят; строка — причина отказа. */
+export function validateModelNlu(n: NluResult, text: string): string | null {
+  const t = norm(text);
+  const sub = (v: string | null) => v === null || t.includes(norm(v));
+  if (n.amount !== null && !digitsPresent(text, n.amount) && !t.includes(norm(n.amount))) return 'amount_not_in_text';
+  if (!sub(n.purpose)) return 'purpose_not_substring';
+  if (!sub(n.counterparty)) return 'counterparty_not_substring';
+  if (n.amount_min !== null && !digitsPresent(text, n.amount_min)) return 'amount_min_not_in_text';
+  if (n.amount_max !== null && !digitsPresent(text, n.amount_max)) return 'amount_max_not_in_text';
+  if (!sub(n.purpose_query)) return 'purpose_query_not_substring';
+  return null;
+}
+
+export class ModelClient {
+  status: 'ok' | 'down' | 'disabled' = 'down';
+  /** Отказов подряд: «упрощённый режим» объявляется только после трёх (tz/11, 5.3), а не во время прогрева. */
+  failures = 0;
+  private lastOkAt = 0;
+  private timer: NodeJS.Timeout | null = null;
+  readonly latencies: number[] = [];
+  onStatus?: (s: 'ok' | 'down' | 'disabled') => void;
+
+  constructor(public cfg: ModelConfig) {
+    if (!cfg.enabled) this.status = 'disabled';
+  }
+
+  setEnabled(on: boolean) {
+    this.cfg.enabled = on;
+    this.setStatus(on ? 'down' : 'disabled');
+    if (on) void this.warmup();
+  }
+
+  private setStatus(s: 'ok' | 'down' | 'disabled') {
+    if (s !== this.status) {
+      this.status = s;
+      this.onStatus?.(s);
+    }
+  }
+
+  async parse(text: string, calcDate: string, prevIntent: string | null): Promise<ModelOutcome> {
+    const started = Date.now();
+    if (!this.cfg.enabled) return { ok: false, reason: 'disabled', latencyMs: 0 };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
+    try {
+      // сервер локальной модели (127.0.0.1), не банк: запрос без tools и без данных банка (INV-5, test/prompt.test.ts)
+      // eslint-disable-next-line no-restricted-syntax -- вызов модели разбора, а не банка
+      const res = await fetch(`${this.cfg.baseUrl}/v1/chat/completions`, {
+        // eslint-disable-next-line no-restricted-syntax -- POST к серверу модели, не к банку
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildModelRequest(this.cfg, text, calcDate, prevIntent)),
+        signal: ctrl.signal,
+      });
+      const latencyMs = Date.now() - started;
+      if (!res.ok) return this.fail({ ok: false, reason: 'http', detail: String(res.status), latencyMs });
+      const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; model?: string };
+      const content = body.choices?.[0]?.message?.content ?? '';
+      if (/<think>/i.test(content)) return this.fail({ ok: false, reason: 'think', latencyMs });
+      const m = /\{[\s\S]*\}/.exec(content.replace(/^```(?:json)?|```$/gm, ''));
+      if (!m) return this.fail({ ok: false, reason: 'invalid_json', latencyMs });
+      let json: unknown;
+      try {
+        json = JSON.parse(m[0]);
+      } catch {
+        return this.fail({ ok: false, reason: 'invalid_json', latencyMs });
+      }
+      const parsed = NluResultSchema.safeParse(json);
+      if (!parsed.success) return this.fail({ ok: false, reason: 'schema', detail: parsed.error.issues[0]?.message, latencyMs });
+      this.ok(latencyMs);
+      const why = validateModelNlu(parsed.data, text);
+      if (why) return { ok: false, reason: 'rejected', detail: why, latencyMs };
+      return { ok: true, nlu: parsed.data, latencyMs, modelId: body.model ?? this.cfg.model ?? 'model' };
+    } catch (e) {
+      const latencyMs = Date.now() - started;
+      return this.fail({ ok: false, reason: ctrl.signal.aborted ? 'timeout' : 'down', detail: String((e as Error).message), latencyMs });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** План документа от модели; любой сбой или отказ проверки — ok: false, документ собирается по правилам. */
+  async planDocument(text: string, calcDate: string, prevIntent: string | null): Promise<DocPlanOutcome> {
+    const started = Date.now();
+    if (!this.cfg.enabled || this.status !== 'ok') return { ok: false, reason: 'disabled', latencyMs: 0 };
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), this.cfg.timeoutMs);
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- вызов модели (127.0.0.1), не банка; без tools и без данных банка
+      const res = await fetch(`${this.cfg.baseUrl}/v1/chat/completions`, {
+        // eslint-disable-next-line no-restricted-syntax -- POST к серверу модели, не к банку
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(buildDocPlanRequest(this.cfg, text, calcDate, prevIntent)),
+        signal: ctrl.signal,
+      });
+      const latencyMs = Date.now() - started;
+      if (!res.ok) return { ok: false, reason: 'http', latencyMs };
+      const body = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+      const content = body.choices?.[0]?.message?.content ?? '';
+      const m = /\{[\s\S]*\}/.exec(content.replace(/^```(?:json)?|```$/gm, ''));
+      if (!m) return { ok: false, reason: 'invalid_json', latencyMs };
+      let json: unknown;
+      try {
+        json = JSON.parse(m[0]);
+      } catch {
+        return { ok: false, reason: 'invalid_json', latencyMs };
+      }
+      const v = validateDocPlan(json);
+      return v.ok ? { ok: true, plan: v.plan, latencyMs } : { ok: false, reason: v.reason, latencyMs };
+    } catch (e) {
+      return { ok: false, reason: ctrl.signal.aborted ? 'timeout' : `down: ${(e as Error).message}`, latencyMs: Date.now() - started };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private ok(latencyMs: number) {
+    this.failures = 0;
+    this.lastOkAt = Date.now();
+    this.latencies.push(latencyMs);
+    if (this.latencies.length > 500) this.latencies.shift();
+    this.setStatus('ok');
+  }
+
+  private fail<T extends ModelOutcome>(o: T): T {
+    this.failures++;
+    if (this.failures >= 3) this.setStatus('down');
+    return o;
+  }
+
+  /** Прогрев: настоящий запрос разбора; llm: ok — только после валидного ответа (tz/11, 5.3). */
+  async warmup(): Promise<boolean> {
+    if (!this.cfg.enabled) return false;
+    const r = await this.parse('скок у меня в ноябре ушло всего', '2026-11-24', null);
+    if (r.ok) {
+      this.setStatus('ok');
+      return true;
+    }
+    if (r.reason !== 'rejected') this.setStatus('down');
+    return false;
+  }
+
+  /** Каждые 60 с простоя — проверочный запрос, чтобы сервер не выгрузил модель. */
+  startKeepAlive() {
+    if (this.timer) return;
+    this.timer = setInterval(() => {
+      if (!this.cfg.enabled) return;
+      if (Date.now() - this.lastOkAt > 60000) void this.warmup();
+    }, 60000);
+    this.timer.unref?.();
+  }
+
+  stop() {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+  }
+
+  percentile(p: number): number | null {
+    if (!this.latencies.length) return null;
+    const s = [...this.latencies].sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
+  }
+}

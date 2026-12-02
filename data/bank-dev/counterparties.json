@@ -1,0 +1,92 @@
+[
+ {
+  "counterparty_id": "DV-001",
+  "name": "ООО «Ромашка»",
+  "unp": "190000201",
+  "account": "BY10BPSB30128806458010970000",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-002",
+  "name": "ООО «Лотос»",
+  "unp": "190000202",
+  "account": "BY63BPSB30124745836889713645",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-003",
+  "name": "ЧУП «Берёзка»",
+  "unp": "190000203",
+  "account": "BY64BPSB30121722122018385000",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-004",
+  "name": "ООО «Сосна»",
+  "unp": "190000204",
+  "account": "BY62BPSB30124049266150791204",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-005",
+  "name": "ООО «Кедр»",
+  "unp": "190000205",
+  "account": "BY59BPSB30122772012743011205",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-006",
+  "name": "ЧУП «Клён»",
+  "unp": "190000206",
+  "account": "BY86BPSB30120431293225051206",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-007",
+  "name": "ООО «Альтаир»",
+  "unp": "190000207",
+  "account": "BY86BPSB30121812556002161207",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-007",
+  "name": "ООО «Альтаир»",
+  "unp": "190000207",
+  "account": "BY30BPSB30126671558755932207",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-009",
+  "name": "ООО «Орбита»",
+  "unp": "190000209",
+  "account": "BY93BPSB30124156235832691209",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ },
+ {
+  "counterparty_id": "DV-010",
+  "name": "ООО «Ива»",
+  "unp": "190000210",
+  "account": "BY48BPSB30120387959407761210",
+  "bank_name": "ОАО «Демо-банк»",
+  "bic": "BPSBBY2X",
+  "country_code": "112"
+ }
+]

@@ -1,0 +1,40 @@
+{
+  "name": "sber-business-agent",
+  "private": true,
+  "version": "0.1.0",
+  "description": "AI-агент для бизнес-банка ИП — прототип для хакатона (mock-банк, шлюз агента, клиент Expo, пульт жюри)",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "node tools/dev/dev.mjs",
+    "dev:tunnel": "node tools/dev/dev.mjs --tunnel",
+    "dev:bank": "pnpm --filter @app/mock-bank dev",
+    "dev:gateway": "pnpm --filter @app/gateway dev",
+    "dev:console": "pnpm --filter @app/console dev",
+    "dev:mobile": "pnpm --filter @app/mobile start",
+    "test": "vitest run --project shared --project mock-bank --project gateway",
+    "test:acceptance": "node tools/acceptance/run.mjs",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p packages/shared && tsc -p apps/mock-bank && tsc -p apps/gateway",
+    "lint": "eslint .",
+    "gen:dev": "tsx tools/gen-dev-data/gen.ts",
+    "demo:reset": "node tools/demo/reset.mjs",
+    "demo:check": "node tools/demo/check.mjs",
+    "bench:m1": "tsx tools/bench/m1.ts"
+  },
+  "devDependencies": {
+    "@app/shared": "workspace:*",
+    "@eslint/js": "^9.39.0",
+    "@types/node": "^24.0.0",
+    "eslint": "^9.39.0",
+    "fast-check": "^4.11.0",
+    "globals": "^16.5.0",
+    "tsx": "^4.23.0",
+    "tweetnacl": "^1.0.3",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.0.0"
+  }
+}

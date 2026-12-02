@@ -1,0 +1,42 @@
+[
+ {
+  "clientId": 2100000001,
+  "account": "BY42BPSB30121969872657084010",
+  "balance": 31200
+ },
+ {
+  "clientId": 2100000001,
+  "account": "BY79BPSB30123585844420374020",
+  "balance": 17640
+ },
+ {
+  "clientId": 2100000006,
+  "account": "BY42BPSB30121969872657084010",
+  "balance": 5000
+ },
+ {
+  "clientId": 2100000006,
+  "account": "BY43BPSB30127824627894998010",
+  "balance": 64800
+ },
+ {
+  "clientId": 2100000002,
+  "account": "BY96BPSB30125618015263495010",
+  "balance": 12300
+ },
+ {
+  "clientId": 2100000003,
+  "account": "BY39BPSB30120879080075236011",
+  "balance": 25
+ },
+ {
+  "clientId": 2100000004,
+  "account": "BY82BPSB30123264117078187010",
+  "balance": 8450
+ },
+ {
+  "clientId": 2100000007,
+  "account": "BY08BPSB30128590015742909010",
+  "balance": 27350
+ }
+]

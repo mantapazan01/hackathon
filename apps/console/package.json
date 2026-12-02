@@ -1,0 +1,27 @@
+{
+  "name": "@app/console",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Пульт жюри (tz/04, раздел 4): контур запросов к банку, сбои, журнал, ключи устройств, модель. Раздаётся шлюзом на /console/",
+  "scripts": {
+    "dev": "vite --port 5174 --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --port 5174 --host 0.0.0.0",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@app/shared": "workspace:*",
+    "qrcode": "^1.5.4",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "~19.3.0",
+    "@types/react-dom": "~19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "~5.9.3",
+    "vite": "^8.4.0"
+  }
+}

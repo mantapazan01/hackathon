@@ -1,0 +1,344 @@
+/**
+ * График остатка (главный, прогноз), нить статусов (путь платежа, отклонён), полоса этапов (карточка документа)
+ * и свайп подписи — по макетам Home / Outlook / Route / Rejected / Doc / Sign.
+ */
+import * as Haptics from 'expo-haptics';
+import { LinearGradient } from 'expo-linear-gradient';
+import React, { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, PanResponder, Platform, StyleSheet, View } from 'react-native';
+import Svg, { Circle, Defs, Line, LinearGradient as SvgLinear, Path, Stop, Text as SvgText } from 'react-native-svg';
+import { daysBetween } from '@app/shared';
+import { Blur, Breathe, C, Edge, Ico, Knob, Tx } from './kit';
+
+const NATIVE = Platform.OS !== 'web';
+
+// ---------------------------------------------------------------------------
+// график: ступени прошлых трат (белая линия с зелёным свечением и заливкой), пунктир прогноза, точка «сегодня»
+
+export interface ChartData {
+  windowFrom: string;
+  calcDate: string;
+  startBalance: number;
+  steps: Array<{ date: string; amount: number }>;
+  balanceNow: number;
+}
+
+/**
+ * Масштаб как в макетах: ноль — на базовой линии (H − 14), начальный остаток — у верха (24),
+ * время — от начала окна до конечной даты (xEnd: 366 — прогноз на конец месяца, 380,8 — «хватит до»).
+ */
+export function StepChart({ data, endDate, endValue, endLabel, height = 248, xEnd = 380.8, width = 390 }: { data: ChartData; endDate: string; endValue: number; endLabel: string; height?: number; xEnd?: number; width?: number }) {
+  const base = height - 14;
+  const top = height > 200 ? 27 : 24;
+  const max = Math.max(data.startBalance, data.balanceNow, endValue, 1);
+  const y = (v: number) => base - (Math.max(0, v) / max) * (base - top);
+  const span = Math.max(1, daysBetween(data.windowFrom, endDate));
+  const x = (d: string) => -4 + (daysBetween(data.windowFrom, d) / span) * (xEnd + 4);
+  // ступени: остаток до каждого списания, затем после
+  let bal = data.startBalance;
+  const pts: Array<[number, number]> = [[-4, y(bal)]];
+  const steps = [...data.steps].sort((a, b) => a.date.localeCompare(b.date));
+  for (const s of steps) {
+    const sx = Math.max(-4, x(s.date));
+    pts.push([sx, y(bal)]);
+    bal -= s.amount;
+    pts.push([sx, y(bal)]);
+  }
+  const tx = x(data.calcDate);
+  const ty = y(data.balanceNow);
+  pts.push([tx, y(bal)], [tx, ty]);
+  const r1 = (v: number) => Math.round(v * 10) / 10; // координаты пути, не текст
+  const line = pts.map(([px, py], i) => `${i ? 'L' : 'M'}${r1(px)} ${r1(py)}`).join(' ');
+  const ey = y(endValue);
+  const area = `${line} L${xEnd} ${r1(ey)} L${xEnd} ${base} L-4 ${base} Z`;
+  const labelY = ey - ty < 40 ? ey - 18 : (ty + ey) / 2 - 3;
+  return (
+    <View style={{ width, height }}>
+      <DrawIn width={width} height={height}>
+      <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
+        <Defs>
+          <SvgLinear id="dkArea" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={C.green} stopOpacity={0.36} />
+            <Stop offset="1" stopColor={C.green} stopOpacity={0} />
+          </SvgLinear>
+        </Defs>
+        <Path d={area} fill="url(#dkArea)" />
+        <Line x1={0} y1={base} x2={width} y2={base} stroke="rgba(255,255,255,.12)" />
+        <Line x1={tx} y1={34} x2={tx} y2={base} stroke="rgba(255,255,255,.2)" />
+        {/* свечение линии (в макете — размытие 5 pt): две широкие полупрозрачные обводки */}
+        <Path d={line} fill="none" stroke={C.green} strokeWidth={9} strokeOpacity={0.14} strokeLinejoin="round" />
+        <Path d={line} fill="none" stroke={C.green} strokeWidth={4.5} strokeOpacity={0.32} strokeLinejoin="round" />
+        <Path d={line} fill="none" stroke={C.text} strokeWidth={2} strokeLinejoin="round" />
+        <Line x1={tx} y1={ty} x2={xEnd} y2={ey} stroke={C.mint} strokeWidth={2} strokeDasharray="2 6" strokeLinecap="round" />
+        <Circle cx={tx} cy={ty} r={5} fill={C.text} />
+        <Circle cx={xEnd} cy={ey} r={4.5} fill={C.bg} stroke={C.text} strokeWidth={2} />
+        <SvgText x={372} y={labelY} textAnchor="end" fontFamily="GolosText-Medium" fontSize={15} fill={C.text}>
+          {endLabel}
+        </SvgText>
+      </Svg>
+      </DrawIn>
+      {/* дышащее кольцо вокруг «сегодня» */}
+      <Breathe style={{ position: 'absolute', left: tx - 11, top: ty - 11, width: 22, height: 22, borderRadius: 11, backgroundColor: 'rgba(87,230,196,.24)' }}>
+        <View />
+      </Breathe>
+      <View style={{ position: 'absolute', left: tx - 38.5, top: 2 }}>
+        <TodayPill />
+      </View>
+    </View>
+  );
+}
+
+/** Прорисовка графика слева направо: окно раскрывается за 900 мс (как stroke-dashoffset в макетах). */
+function DrawIn({ width, height, children }: { width: number; height: number; children: React.ReactNode }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    Animated.timing(v, { toValue: 1, duration: 900, delay: 250, easing: Easing.bezier(0.6, 0, 0.2, 1), useNativeDriver: false }).start();
+  }, [v]);
+  return (
+    <Animated.View style={{ width: v.interpolate({ inputRange: [0, 1], outputRange: [0, width] }), height, overflow: 'hidden' }}>
+      <View style={{ width, height }}>{children}</View>
+    </Animated.View>
+  );
+}
+
+function TodayPill() {
+  return (
+    <View style={{ height: 28, paddingHorizontal: 11, borderRadius: 14, justifyContent: 'center', overflow: 'hidden' }}>
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
+        <Blur px={28} r={14} />
+        <LinearGradient colors={['rgba(255,255,255,.085)', 'rgba(255,255,255,.028)']} style={StyleSheet.absoluteFill} />
+      </View>
+      <Edge r={14} />
+      <Tx size={13} w={500}>
+        сегодня
+      </Tx>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// нить статусов (Route, Rejected): точки 12 с кольцом, светящаяся связка, пунктир до ожидаемого, время справа
+
+export interface RailStage {
+  title: string;
+  time: string | null;
+  state: 'done' | 'current' | 'future' | 'rejected';
+  note?: string | null;
+}
+
+export function Rail({ stages }: { stages: RailStage[] }) {
+  return (
+    <View>
+      {stages.map((s, i) => {
+        const next = stages[i + 1];
+        const last = i === stages.length - 1;
+        const rej = s.state === 'rejected';
+        const wait = s.state === 'future';
+        const dottedToNext = next && next.state === 'future';
+        return (
+          <View key={`${s.title}${i}`} style={{ height: 52, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+            {!last ? (
+              dottedToNext ? (
+                <View style={{ position: 'absolute', left: 11, top: 32, bottom: -16, width: 2, alignItems: 'center', justifyContent: 'space-between' }}>
+                  {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (
+                    <View key={k} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: C.mint }} />
+                  ))}
+                </View>
+              ) : (
+                <View style={{ position: 'absolute', left: 11, top: 30, bottom: -18, width: 2, borderRadius: 1, backgroundColor: next?.state === 'rejected' ? C.text : C.text, shadowColor: C.green, shadowOpacity: 1, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } }} />
+              )
+            ) : null}
+            <View style={{ width: 24, alignItems: 'center' }}>
+              {wait ? (
+                <Breathe ms={1800}>
+                  <View style={{ width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: C.text, backgroundColor: C.bg }} />
+                </Breathe>
+              ) : (
+                <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: rej ? 'rgba(255,142,128,.2)' : 'rgba(87,230,196,.2)' }}>
+                  <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: rej ? C.coral : C.text }} />
+                </View>
+              )}
+            </View>
+            <Tx size={17} w={500} ls={-0.01} c={rej ? C.coral : wait ? C.sec : C.text} style={{ flex: 1 }} lines={1}>
+              {s.title}
+            </Tx>
+            <Tx size={14} c={C.sec}>
+              {s.time ?? (wait ? 'ждём банк' : '')}
+            </Tx>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Полоса этапов в карточке документа (Doc): четыре точки на линии, подписи под ними, пройденная часть светится. */
+export function Progress4({ labels, done }: { labels: string[]; done: number }) {
+  return (
+    <View>
+      <View style={{ height: 22, justifyContent: 'center', marginHorizontal: 22 }}>
+        <View style={{ position: 'absolute', left: 0, right: 0, height: 2, flexDirection: 'row' }}>
+          {labels.slice(1).map((_, i) => (
+            <View key={i} style={{ flex: 1, height: 2, alignItems: 'center', flexDirection: 'row' }}>
+              {i < done - 1 ? (
+                <View style={{ flex: 1, height: 2, backgroundColor: C.text, shadowColor: C.green, shadowOpacity: 1, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } }} />
+              ) : (
+                <View style={{ flex: 1, height: 2, flexDirection: 'row', justifyContent: 'space-between' }}>
+                  {Array.from({ length: 14 }, (_, k) => (
+                    <View key={k} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: C.ter }} />
+                  ))}
+                </View>
+              )}
+            </View>
+          ))}
+        </View>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+          {labels.map((l, i) => (
+            <View key={l} style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
+              {i < done ? (
+                <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(87,230,196,.2)' }}>
+                  <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: C.text }} />
+                </View>
+              ) : (
+                <View style={{ width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: C.ter, backgroundColor: C.bg }} />
+              )}
+            </View>
+          ))}
+        </View>
+      </View>
+      <View style={{ flexDirection: 'row', marginTop: 8 }}>
+        {labels.map((l, i) => (
+          <Tx key={l} size={14} c={i < done ? C.text : C.sec} center style={{ flex: 1 }} lines={1}>
+            {l}
+          </Tx>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// свайп подписи (Sign): утопленная дорожка 68, белая ручка 60; до отметки замечаний — замок, ручка приглушена
+
+const KNOB = 60;
+export type SwipePhase = 'locked' | 'ready' | 'confirm' | 'sending' | 'done' | 'declined';
+
+export function SwipeSign({ phase, lockedLabel, onComplete, onLockedPress }: { phase: SwipePhase; lockedLabel: string; onComplete: () => void; onLockedPress: () => void }) {
+  const [w, setW] = useState(0);
+  const max = Math.max(1, w - KNOB - 8);
+  const x = useRef(new Animated.Value(0)).current;
+  const live = useRef({ phase, max, onComplete, onLockedPress });
+  live.current = { phase, max, onComplete, onLockedPress };
+  const [reduce, setReduce] = useState(false);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(setReduce);
+  }, []);
+  const full = phase === 'sending' || phase === 'done' || phase === 'confirm';
+  useEffect(() => {
+    if (full) Animated.timing(x, { toValue: max, duration: 300, easing: Easing.bezier(0.23, 1, 0.32, 1), useNativeDriver: false }).start();
+    else Animated.spring(x, { toValue: 0, damping: 20, stiffness: 220, useNativeDriver: false }).start();
+  }, [full, max, x]);
+  const pan = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > 3,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        if (live.current.phase === 'ready' && NATIVE) void Haptics.selectionAsync();
+      },
+      onPanResponderMove: (_e, g) => {
+        if (live.current.phase !== 'ready') return;
+        x.setValue(Math.max(0, Math.min(live.current.max, g.dx)));
+      },
+      onPanResponderRelease: (_e, g) => {
+        const { phase: ph, max: m } = live.current;
+        if (ph === 'locked') {
+          if (Math.abs(g.dx) < 8) live.current.onLockedPress();
+          return;
+        }
+        if (ph !== 'ready') return;
+        if (g.dx >= m * 0.88 || g.vx > 1.2) {
+          if (NATIVE) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+          Animated.timing(x, { toValue: m, duration: 140, useNativeDriver: false }).start(() => live.current.onComplete());
+        } else Animated.spring(x, { toValue: 0, damping: 18, stiffness: 240, useNativeDriver: false }).start();
+      },
+      onPanResponderTerminate: () => Animated.spring(x, { toValue: 0, useNativeDriver: false }).start(),
+    }),
+  ).current;
+  const fillW = full ? '100%' : Animated.add(x, KNOB + 8);
+  const fillOp = phase === 'ready' ? x.interpolate({ inputRange: [0, 4], outputRange: [0, 1], extrapolate: 'clamp' }) : full ? 1 : 0;
+  const labelOp = x.interpolate({ inputRange: [0, 130], outputRange: [1, 0], extrapolate: 'clamp' });
+  const label =
+    phase === 'locked' ? lockedLabel : phase === 'ready' ? 'Проведите, чтобы подписать' : phase === 'confirm' ? 'Подтвердите подпись' : phase === 'sending' ? 'Отправляю в банк…' : phase === 'done' ? 'Принят банком' : 'В банке ничего не создано';
+  const dark = phase === 'sending' || phase === 'done' || phase === 'confirm';
+  return (
+    <View
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={phase === 'ready' ? 'Проведите вправо, чтобы подписать и отправить платёж' : label}
+      accessibilityActions={[{ name: 'activate', label: phase === 'ready' ? 'Подписать' : 'Что нужно отметить' }]}
+      onAccessibilityAction={() => (phase === 'ready' ? onComplete() : phase === 'locked' ? onLockedPress() : undefined)}
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      style={{ height: 68, borderRadius: 34, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,255,255,.07)' }}
+      {...pan.panHandlers}
+    >
+      {/* утопленная дорожка: тёмный верх, светлее к низу */}
+      <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,.6)', 'rgba(255,255,255,.05)']} style={StyleSheet.absoluteFill} />
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: 6, backgroundColor: 'rgba(0,0,0,.35)' }} />
+      <Animated.View pointerEvents="none" style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: fillW, opacity: fillOp, borderRadius: 34, overflow: 'hidden' }}>
+        <LinearGradient colors={['rgba(16,120,104,.5)', '#2FD3B0']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />
+        <View style={{ position: 'absolute', top: 0, left: 20, right: 20, height: 1, backgroundColor: 'rgba(255,255,255,.3)' }} />
+      </Animated.View>
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { alignItems: 'center', justifyContent: 'center', paddingLeft: phase === 'done' || phase === 'confirm' ? 0 : 56, paddingRight: phase === 'done' || phase === 'confirm' ? 56 : 0, opacity: phase === 'ready' ? labelOp : 1 }]}>
+        <Tx size={16} w={500} c={dark ? C.ink : phase === 'locked' ? C.ter : phase === 'declined' ? C.sec : C.text} lines={1}>
+          {label}
+        </Tx>
+      </Animated.View>
+      {phase !== 'declined' ? (
+        <Animated.View style={{ position: 'absolute', left: 4, top: 3, transform: [{ translateX: x }], opacity: phase === 'locked' ? 0.5 : 1 }}>
+          <Knob size={KNOB}>{phase === 'sending' ? <Spinner /> : <Ico d={phase === 'done' ? CHECK : phase === 'locked' ? LOCK : SEAL} size={24} c={C.ink} sw={2.1} />}</Knob>
+        </Animated.View>
+      ) : null}
+      {!reduce && phase === 'ready' ? <Shimmer /> : null}
+    </View>
+  );
+}
+
+const CHECK = ['M5 12.5l4.5 4.5L19 7.5'];
+/** Печать: круг с галочкой — «подпись готова». */
+const SEAL = ['M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z', 'M8.5 12.2l2.4 2.4 4.6-4.8'];
+const LOCK = ['M7 11h10a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 17 20H7a1.5 1.5 0 0 1-1.5-1.5v-6A1.5 1.5 0 0 1 7 11z', 'M8.5 11V8.5a3.5 3.5 0 0 1 7 0V11'];
+
+function Spinner() {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.loop(Animated.timing(v, { toValue: 1, duration: 900, easing: Easing.linear, useNativeDriver: NATIVE }));
+    a.start();
+    return () => a.stop();
+  }, [v]);
+  return (
+    <Animated.View style={{ transform: [{ rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['0deg', '360deg'] }) }] }}>
+      <Svg width={22} height={22} viewBox="0 0 24 24">
+        <Circle cx={12} cy={12} r={8} stroke="rgba(4,18,12,.2)" strokeWidth={2.4} fill="none" />
+        <Path d="M12 4a8 8 0 0 1 8 8" stroke={C.ink} strokeWidth={2.4} strokeLinecap="round" fill="none" />
+      </Svg>
+    </Animated.View>
+  );
+}
+
+/** Лёгкий перелив по дорожке, когда можно подписывать. */
+function Shimmer() {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.loop(Animated.sequence([Animated.timing(v, { toValue: 1, duration: 2200, easing: Easing.inOut(Easing.quad), useNativeDriver: NATIVE }), Animated.delay(600)]));
+    a.start();
+    return () => a.stop();
+  }, [v]);
+  return (
+    <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 34, overflow: 'hidden' }]}>
+      <Animated.View style={{ position: 'absolute', top: 0, bottom: 0, width: 90, transform: [{ translateX: v.interpolate({ inputRange: [0, 1], outputRange: [-90, 420] }) }] }}>
+        <LinearGradient colors={['rgba(255,255,255,0)', 'rgba(255,255,255,.08)', 'rgba(255,255,255,0)']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={StyleSheet.absoluteFill} />
+      </Animated.View>
+    </View>
+  );
+}

@@ -1,0 +1,42 @@
+[
+ {
+  "client_id": 2100000001,
+  "counterparty_id": "DV-001"
+ },
+ {
+  "client_id": 2100000001,
+  "counterparty_id": "DV-002"
+ },
+ {
+  "client_id": 2100000001,
+  "counterparty_id": "DV-003"
+ },
+ {
+  "client_id": 2100000002,
+  "counterparty_id": "DV-004"
+ },
+ {
+  "client_id": 2100000002,
+  "counterparty_id": "DV-005"
+ },
+ {
+  "client_id": 2100000003,
+  "counterparty_id": "DV-006"
+ },
+ {
+  "client_id": 2100000003,
+  "counterparty_id": "DV-008"
+ },
+ {
+  "client_id": 2100000006,
+  "counterparty_id": "DV-007"
+ },
+ {
+  "client_id": 2100000006,
+  "counterparty_id": "DV-009"
+ },
+ {
+  "client_id": 2100000007,
+  "counterparty_id": "DV-010"
+ }
+]
