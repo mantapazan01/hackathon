@@ -13,7 +13,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Animated, Easing, Keyboard, PanResponder, Platform, ScrollView, View } from 'react-native';
 import { TXT, formatAccountTail, formatCountdown, formatMoney, paginate, plural, segmentsToText, type Block, type BlockOf, type CheckItem, type Chip, type ConfirmationCard, type TextLine } from '@app/shared';
-import { briefTurn, clientChip, fresh, isWhy } from '../src/dk/assistant';
+import { briefTurn, clientChip, fresh, isAutoBrief, isWhy } from '../src/dk/assistant';
 import { Expand, MoreToggle, SlideDown, useReducedMotion } from '../src/dk/motion';
 import { clearLaunch, noteOverlayClosed, peekLaunch, type LaunchOrigin, type Rect } from '../src/dk/launch';
 import { Morph, resetMorph, useMorph } from '../src/dk/morph';
@@ -180,7 +180,7 @@ export default function ChatScreen() {
   ).current;
 
   const brief = briefTurn(chat);
-  const allTurns = useMemo(() => chat.turns.filter((t) => t !== brief && (t.userText || t.messages.length || t.status === 'running')), [chat.turns, brief]);
+  const allTurns = useMemo(() => chat.turns.filter((t) => t !== brief && !isAutoBrief(t) && (t.userText || t.messages.length || t.status === 'running')), [chat.turns, brief]);
   // тема: лента начинается с вопроса темы; пока ход не пришёл ('pending' или id ещё не в ленте) — ничего старого
   const after = thread?.startsWith('after:') ? thread.slice(6) : null;
   const from = !thread
@@ -725,6 +725,7 @@ function Answer({ turn, blocks, lines, head, typeMs }: { turn: Turn; blocks: Blo
   const status = blocks.find((b): b is BlockOf<'status_tracker'> => b.type === 'status_tracker');
   const list = blocks.find((b) => b.type === 'top_list' || b.type === 'operations_list' || b.type === 'balance' || b.type === 'operation' || b.type === 'counterparty');
   const explain = blocks.find((b): b is BlockOf<'explain'> => b.type === 'explain');
+  const briefB = blocks.find((b): b is BlockOf<'brief'> => b.type === 'brief');
   const card = turn.cardId ? chat.cards[turn.cardId] : null;
   const doc = status?.docId ? chat.docs[status.docId] : null;
   const lineView = (l: TextLine, i: number, upto?: number) => (
@@ -760,6 +761,23 @@ function Answer({ turn, blocks, lines, head, typeMs }: { turn: Turn; blocks: Blo
         <Fold more="Читать дальше" items={lines.slice(head.length).map((l, i) => lineView(l, head.length + i))} />
       ) : null}
     <Flow base={typeMs ? typeMs + 220 : 160 + head.length * 120}>
+      {briefB ? (
+        <View>
+          {briefB.lines.map((l, i) => (
+            <Line key={i} line={l} turnId={turn.turnId} size={i === 0 ? 17 : 16} c={i === 0 ? C.text : C.sec} style={{ marginTop: i ? 6 : 0 }} />
+          ))}
+          {briefB.remarks.map((r) => (
+            <Card key={r.code + r.text} style={{ paddingVertical: 12, flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+              <View style={{ marginTop: 2 }}>
+                <Ico d={ICONS.warn} size={17} c={C.amber} sw={2} />
+              </View>
+              <Tx size={15} lh={1.38} style={{ flex: 1 }}>
+                {r.text}
+              </Tx>
+            </Card>
+          ))}
+        </View>
+      ) : null}
       {list ? <ListBlock block={list} /> : null}
       {check ? <Checks items={check.items} /> : null}
       {explain ? (

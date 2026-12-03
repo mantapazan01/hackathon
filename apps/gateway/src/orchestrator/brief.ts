@@ -50,7 +50,8 @@ export async function brief(ctx: TurnContext): Promise<Reply> {
       },
     ],
     chips: [
-      ...(remarks.length ? [chip(CHIP.moreRemarks, { intent: 'BRIEF' })] : []),
+      // «Подробнее о замечаниях» — только когда часть замечаний не поместилась (в сводке их не больше трёх)
+      ...(remarks.length > 3 ? [chip(CHIP.moreRemarks, { intent: 'BRIEF' })] : []),
       chip(CHIP.lastPayment, { intent: 'FIND_OPS', nlu: { selector: 'last' } }),
       chip(CHIP.enoughMoney, { intent: 'FORECAST' }),
       whyChip(),

@@ -245,7 +245,7 @@ export function DarkButton({ title, onPress, h = 54 }: { title: string; onPress?
 }
 
 /** Бирюзовая кнопка-строка с белым кругом справа: «Спросите или поручите» (Shell), «Спросить помощника» (Doc). */
-export function TealBar({ title, sub, onPress, h = 66, icon, halo, launch, dock }: { title: string; sub?: string; onPress?: () => void; h?: number; icon?: string[]; halo?: boolean; launch?: boolean; dock?: string }) {
+export function TealBar({ title, sub, onPress, h = 66, icon, halo, launch, dock, dot }: { title: string; sub?: string; onPress?: () => void; h?: number; icon?: string[]; halo?: boolean; launch?: boolean; dock?: string; dot?: boolean }) {
   const k = h - 14;
   const orb = useRef<ComponentRef<typeof View>>(null);
   // dock: место Фина в разделе — при переходе по меню шарик перетекает отсюда в угол раздела и обратно
@@ -276,6 +276,8 @@ export function TealBar({ title, sub, onPress, h = 66, icon, halo, launch, dock 
           <Animated.View ref={orb} style={{ width: k, height: k, opacity: vis }}>
             <Fin size={k} />
             {halo ? <Halo size={k} /> : null}
+            {/* точка на знаке — непрочитанная сводка с замечаниями (O-5) */}
+            {dot ? <View style={{ position: 'absolute', top: 1, right: 1, width: 12, height: 12, borderRadius: 6, backgroundColor: C.amber, borderWidth: 2, borderColor: '#0E3B33' }} /> : null}
           </Animated.View>
         )}
       </View>

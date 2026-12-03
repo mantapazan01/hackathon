@@ -9,7 +9,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { formatAccountTail, formatDayMonth, formatMoney, plural, type ShellDocRow, type ShellHome } from '@app/shared';
-import { openChat, useAskFin, useFreshChat } from '../../src/dk/assistant';
+import { blockOf, lastBriefTurn, openChat, useAskFin, useFreshChat } from '../../src/dk/assistant';
 import { Appear, C, Gl, Ico, Skel, Tap, Tx, shortName, useFrame } from '../../src/dk/kit';
 import { Avatar, L, Lc, LightScreen, TEAL, Tag, TealBar, TealFill } from '../../src/dk/light';
 import { PullScroll, PullSeam } from '../../src/dk/pull';
@@ -39,8 +39,28 @@ function greeting(clientName: string): string {
   return first ? `${part}, ${first}` : part;
 }
 
+/** Сводки, замечания которых уже открыты: точка на знаке гаснет до новой сводки. */
+const remarksSeen = new Set<string>();
+/** Сессии, для которых сводка уже запрошена в этом запуске приложения. */
+const briefAsked = new Set<string>();
+
 export default function Shell() {
-  const { session, logout, chat } = useSession();
+  const { session, logout, chat, startBrief } = useSession();
+  // сводка при входе (tz/03 4.12): замечания по данным — строкой в виджете Фина и точкой на знаке (O-5, O-10)
+  const briefT = lastBriefTurn(chat);
+  const briefB = blockOf(briefT, 'brief');
+  // свежая сводка — один раз за запуск приложения на сессию (старая в истории могла быть без замечаний)
+  useEffect(() => {
+    if (!session || briefAsked.has(session.sessionId)) return;
+    const t = setTimeout(() => {
+      briefAsked.add(session.sessionId);
+      void startBrief();
+    }, 1200);
+    return () => clearTimeout(t);
+  }, [session, startBrief]);
+  const nRemarks = briefB ? briefB.remarks.length + (briefB.moreRemarks ?? 0) : 0;
+  const [seen, setSeen] = useState(() => !!briefT && remarksSeen.has(briefT.turnId));
+  const showRemarks = nRemarks > 0 && !seen;
   const askFin = useAskFin();
   const freshChat = useFreshChat();
   const { dy } = useFrame();
@@ -184,8 +204,17 @@ export default function Shell() {
           <View style={{ marginTop: 52 }}>
             <TealBar
               title="Спросите или поручите"
-              sub="Фин на связи"
-              onPress={freshChat}
+              sub={showRemarks ? `${nRemarks} ${plural(nRemarks, 'замечание', 'замечания', 'замечаний')} по вашим данным` : 'Фин на связи'}
+              dot={showRemarks}
+              onPress={
+                showRemarks
+                  ? () => {
+                      if (briefT) remarksSeen.add(briefT.turnId);
+                      setSeen(true);
+                      askFin('Подробнее о замечаниях', { source: 'chip', payload: { intent: 'BRIEF' } });
+                    }
+                  : freshChat
+              }
               halo
               launch
               dock="home"

@@ -83,6 +83,17 @@ export function briefTurn(chat: ChatState): Turn | null {
   return chat.turns.find((t) => allBlocks(t).some((b) => b.type === 'brief')) ?? null;
 }
 
+/** Последняя сводка (свежая — с замечаниями по данным). */
+export function lastBriefTurn(chat: ChatState): Turn | null {
+  for (let i = chat.turns.length - 1; i >= 0; i--) if (allBlocks(chat.turns[i]).some((b) => b.type === 'brief')) return chat.turns[i];
+  return null;
+}
+
+/** Сводка, которую приложение запросило само (без фразы человека): в ленте чата не показывается. */
+export function isAutoBrief(t: Turn): boolean {
+  return !t.userText && allBlocks(t).some((b) => b.type === 'brief');
+}
+
 /** Маршрут шлюза (ui.navigate, tz/06) → экран приложения. */
 export function goRoute(route: string) {
   const [path, qs] = route.split('?');
