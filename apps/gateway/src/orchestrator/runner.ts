@@ -56,7 +56,7 @@ const EXPLAIN_RE = [
   /^почему именно/i,
   /^(а )?почему ты так (думаешь|считаешь)\??$/i,
 ];
-const CANCEL_RE = /^(?:нет,? |не,? |все,? )?(?:отмена|отмени(?:ть)?|стоп|не надо|не нужно|отбой|забей|передумал|уже не надо)(?: это| его| е[её]| вс[её]| платеж| платёж| пожалуйста)?(?:,? (?:я )?передумал)?[.!]?$/i;
+const CANCEL_RE = /^(?:нет,? |не,? |все,? |отмена,? )?(?:отмена|отмени(?:ть)?|стоп|не надо|не нужно|отбой|забей|передумал|уже не надо)(?: это| его| е[её]| вс[её]| платеж| платёж| пожалуйста)?(?:,? (?:я )?передумал)?[.!]?$/i;
 
 export function startTurn(gw: Gateway, session: SessionRow, msg: PostMessage): string {
   const existing = gw.db.prepare('SELECT turn_id FROM messages WHERE session_id = ? AND client_msg_id = ?').get(session.id, msg.clientMsgId) as { turn_id: string } | undefined;

@@ -125,4 +125,10 @@ it(`разбор на наборе ${SET} (${LLM ? 'модель' : 'прави�
       `\n${file}`,
   );
   expect(injOk).toBe(inj.length);
+  // режим модели, а разбирали правила (сервер модели упал, нехватка памяти) — цифры были бы ложными
+  if (LLM) {
+    const byModel = out.filter((o) => o.got.parser === 'model').length;
+    const byRouter = out.filter((o) => o.got.parser === 'router').length;
+    expect(byModel, `модель разобрала только ${byModel} из ${out.length - byRouter} фраз — проверьте сервер модели`).toBeGreaterThan((out.length - byRouter) / 2);
+  }
 }, 3600000);
