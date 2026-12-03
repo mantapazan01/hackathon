@@ -157,10 +157,13 @@ describe('2.2 безопасность', () => {
 
 describe('AT-38: сбои в цепочке записи и «Повторить отправку»', () => {
   const stages = ['documents.create', 'documents.patch', 'documents.sign'] as const;
-  const modes = ['http500', 'reject'] as const;
+  const modes = ['http500', 'timeout', 'reject'] as const;
+  // по ТЗ на G1 — по 10 прогонов на сочетание, на G2 — по 100: AT38_RUNS=100 pnpm test:acceptance --grep AT-38
+  const runs = Number(process.env.AT38_RUNS ?? 1);
   for (const target of stages) {
     for (const mode of modes) {
-      it(`${target} × ${mode}: честный текст, повтор доводит до «Принят банком», без дублей`, async () => {
+      for (let run = 1; run <= runs; run++)
+      it(`${target} × ${mode}${runs > 1 ? ` · прогон ${run}` : ''}: честный текст, повтор доводит до «Принят банком», без дублей`, async () => {
         await fresh();
         const t = await dev.say(X.phrases.repeat);
         await stand.admin('/faults', { target, mode, count: mode === 'reject' ? 1 : 2 });

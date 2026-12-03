@@ -9,7 +9,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { formatAccountTail, formatDayMonth, formatMoney, plural, type ShellDocRow, type ShellHome } from '@app/shared';
-import { blockOf, lastBriefTurn, openChat, useAskFin, useFreshChat } from '../../src/dk/assistant';
+import { afterChatOpen, blockOf, lastBriefTurn, openChat, useAskFin, useFreshChat } from '../../src/dk/assistant';
 import { Appear, C, Gl, Ico, Skel, Tap, Tx, shortName, useFrame } from '../../src/dk/kit';
 import { Avatar, L, Lc, LightScreen, TEAL, Tag, TealBar, TealFill } from '../../src/dk/light';
 import { PullScroll, PullSeam } from '../../src/dk/pull';
@@ -45,7 +45,7 @@ const remarksSeen = new Set<string>();
 const briefAsked = new Set<string>();
 
 export default function Shell() {
-  const { session, logout, chat, startBrief } = useSession();
+  const { session, logout, chat, startBrief, send, setThread } = useSession();
   // сводка при входе (tz/03 4.12): замечания по данным — строкой в виджете Фина и точкой на знаке (O-5, O-10)
   const briefT = lastBriefTurn(chat);
   const briefB = blockOf(briefT, 'brief');
@@ -211,7 +211,11 @@ export default function Shell() {
                   ? () => {
                       if (briefT) remarksSeen.add(briefT.turnId);
                       setSeen(true);
-                      askFin('Подробнее о замечаниях', { source: 'chip', payload: { intent: 'BRIEF' } });
+                      // сначала чат раскрывается и шарик Фина садится в приветствие, потом — запрос замечаний:
+                      // иначе ответ приходит посреди полёта, приветствие исчезает, и шарику некуда сесть
+                      setThread('pending');
+                      openChat();
+                      afterChatOpen(() => void send('Подробнее о замечаниях', { source: 'chip', payload: { intent: 'BRIEF' } }).then((id) => setThread(id)));
                     }
                   : freshChat
               }

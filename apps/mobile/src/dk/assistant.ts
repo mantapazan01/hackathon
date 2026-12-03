@@ -83,6 +83,22 @@ export function briefTurn(chat: ChatState): Turn | null {
   return chat.turns.find((t) => allBlocks(t).some((b) => b.type === 'brief')) ?? null;
 }
 
+/**
+ * Дело «после раскрытия чата»: запускается, когда шарик Фина сел в приветствие (чат зовёт chatOpened()).
+ * Запрос, ответ на который приходит быстро, отправленный раньше, убрал бы приветствие посреди полёта.
+ */
+let afterOpenJob: (() => void) | null = null;
+export function afterChatOpen(fn: () => void) {
+  afterOpenJob = fn;
+  // запасной путь: чат не раскрылся (или раскрылся без полёта) — всё равно выполнить
+  setTimeout(() => chatOpened(), 3000);
+}
+export function chatOpened() {
+  const f = afterOpenJob;
+  afterOpenJob = null;
+  f?.();
+}
+
 /** Последняя сводка (свежая — с замечаниями по данным). */
 export function lastBriefTurn(chat: ChatState): Turn | null {
   for (let i = chat.turns.length - 1; i >= 0; i--) if (allBlocks(chat.turns[i]).some((b) => b.type === 'brief')) return chat.turns[i];

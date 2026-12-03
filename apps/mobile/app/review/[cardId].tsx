@@ -6,7 +6,7 @@
  * Подписать здесь нельзя: подпись — на экране «Подпись» после свайпа и подтверждения устройства (O-3, INV-2).
  */
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { formatAccountTail, formatIbanGrouped, plural, type ConfirmationCard } from '@app/shared';
 import { Amount, Bubble, C, Header, Kv, Primary, Rise, Screen, Secondary, Sheet, Stagger, TextBtn, Tx, useFrame } from '../../src/dk/kit';
@@ -36,22 +36,28 @@ export default function Review() {
 
   const total = card?.checklist.length || 13;
   // проверка уже прошла на шлюзе; открытую впервые карточку (в течение минуты после создания) показываем
-  // «проверяемой» по шагам; повторно — сразу итог
-  const freshCard = useRef(card ? Date.now() - (Date.parse(card.expiresAt) - card.ttlMs) < 60000 && !scanned.has(card.cardId) : false).current;
+  // «проверяемой» по шагам; повторно — сразу итог. Решение — когда карточка пришла (в вебе она грузится не сразу)
+  const [mode, setMode] = useState<'wait' | 'scan' | 'done'>('wait');
   useEffect(() => {
-    if (card) scanned.add(card.cardId);
-  }, [card]);
+    if (!card || mode !== 'wait') return;
+    const fresh = Date.now() - (Date.parse(card.expiresAt) - card.ttlMs) < 60000 && !scanned.has(card.cardId);
+    scanned.add(card.cardId);
+    setMode(fresh ? 'scan' : 'done');
+  }, [card, mode]);
   // поиск замечаний по шагам: пункт за пунктом; на найденном замечании — короткая пауза, чтобы его заметили
   const items: ScanItem[] = useMemo(
     () => (card?.checklist ?? []).map((i) => ({ title: i.title, warn: !!card?.warnings.some((w) => w.ruleId === i.ruleId) })),
     [card],
   );
-  const [count, setCount] = useState(freshCard ? 0 : total);
+  const [count, setCount] = useState(0);
   useEffect(() => {
-    if (count >= total) return;
-    const t = setTimeout(() => setCount((n) => Math.min(total, n + 1)), count === 0 ? 420 : items[count - 1]?.warn ? 640 : 210);
+    if (mode === 'done') setCount(total);
+  }, [mode, total]);
+  useEffect(() => {
+    if (mode !== 'scan' || count >= total) return;
+    const t = setTimeout(() => setCount((n) => Math.min(total, n + 1)), count === 0 ? 480 : items[count - 1]?.warn ? 820 : 240);
     return () => clearTimeout(t);
-  }, [count, total, items]);
+  }, [count, total, items, mode]);
 
   const turn = useMemo(() => chat.turns.find((t) => t.cardId === cardId) ?? null, [chat.turns, cardId]);
   const ask = turn?.userText ?? lastUserTurn(chat)?.userText ?? null;

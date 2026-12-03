@@ -1,7 +1,7 @@
 /**
- * Пульт жюри · «Как работает Фин». Светлый сияющий фон, как в приложении. В центре — схема Фина: по связям между
- * его частями бегут импульсы на каждое настоящее событие шлюза, карточки загораются и показывают цифры.
- * Справа — путь текущего хода по шагам с данными и недавние ходы. Внизу — одно поле «спросить Фина».
+ * Пульт жюри · «Как работает Фин». Тёмный холст с точечной сеткой: схема Фина, по связям между его частями
+ * бегут сигналы на каждое настоящее событие шлюза, узлы показывают цифры. Справа — путь текущего хода
+ * по шагам с данными и недавние ходы. На холсте — строка «Спросите Фина».
  * Данные: журнал (/v1/audit/stream) и события всех сессий (/v1/events/stream). Подписать отсюда нельзя.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -9,8 +9,8 @@ import { api } from '../lib/api';
 import { usePoll } from '../lib/hooks';
 import type { AuditEntry } from '../lib/types';
 import { TraceStore } from './trace';
-import { PathView } from './path';
-import { Flow, type FlowHandle } from './flow';
+import { PathView, Recent } from './path';
+import { FinOrb, Flow, type FlowHandle } from './flow';
 import { Director } from './signals';
 import './live.css';
 
@@ -138,33 +138,31 @@ export function Live() {
   };
 
   return (
-    <div className="calm">
-      <div className="c-glow" aria-hidden>
-        <i className="g1" />
-        <i className="g2" />
-        <i className="g3" />
-        <i className="g4" />
-      </div>
-      <header className="c-top">
-        <div className="c-brand">Фин · как он работает</div>
-        <div className="c-status">
-          <i className={online ? 'on' : ''} />
-          {online ? 'в реальном времени' : 'подключаюсь…'}
-          <a href="#panel">технический пульт</a>
+    <div className="pult">
+      <header className="pt-top">
+        <div className="pt-brand">
+          <FinOrb size={20} />
+          <span className="pt-name">Фин</span>
+          <span className="pt-sep">/</span>
+          <span className="pt-crumb">Как он работает</span>
+        </div>
+        <div className="pt-status">
+          <span className={`pt-dot ${online ? 'on' : ''}`} />
+          <span>{online ? 'В реальном времени' : 'Подключаюсь'}</span>
+          <a href="#panel">Технический пульт</a>
         </div>
       </header>
-      <main className="c-main">
-        <Flow ref={flow} busy={busy} />
-        <section className="c-bottom">
-          <div className="c-card c-path">{current ? <PathView key={current.id} t={current} client={names[current.sid]} /> : <div className="c-empty">Спросите Фина с телефона или в поле ниже — здесь появится путь хода.</div>}</div>
+      <main className="pt-main">
+        <section className="pt-canvas">
+          <Flow ref={flow} busy={busy} />
           <form
-            className="c-ask"
+            className="pt-ask"
             onSubmit={(e) => {
               e.preventDefault();
               void send();
             }}
           >
-            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Спросите Фина — и смотрите, как идёт информация" aria-label="Спросить Фина" />
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Спросите Фина" aria-label="Спросить Фина" />
             <select value={sid} onChange={(e) => setSid(e.target.value)} aria-label="От имени клиента">
               {sessions.map((x) => (
                 <option key={x.id} value={x.id}>
@@ -173,10 +171,24 @@ export function Live() {
               ))}
             </select>
             <button type="submit" disabled={!text.trim() || !sid || sending}>
-              Спросить
+              Спросить <kbd>↵</kbd>
             </button>
           </form>
         </section>
+        <aside className="pt-side">
+          <div className="pt-side-head">
+            <span>Ход</span>
+            {current && picked ? (
+              <button type="button" className="pt-link" onClick={() => setPicked(null)}>
+                К последнему
+              </button>
+            ) : null}
+          </div>
+          <div className="pt-side-body">
+            {current ? <PathView key={current.id} t={current} client={names[current.sid]} /> : <div className="pt-empty">Спросите Фина с телефона или в строке на холсте — здесь появится путь хода</div>}
+          </div>
+          {turns.length > 1 ? <Recent turns={turns} selected={current?.id ?? null} names={names} onPick={setPicked} /> : null}
+        </aside>
       </main>
     </div>
   );

@@ -11,7 +11,7 @@ import RA, { Easing as REasing, cancelAnimation, useAnimatedStyle, useSharedValu
 import { scheduleOnRN } from 'react-native-worklets';
 import Svg, { Circle, Defs, Line, LinearGradient as SvgLinear, Path, Stop, Text as SvgText } from 'react-native-svg';
 import { daysBetween } from '@app/shared';
-import { Blur, Breathe, C, Edge, Ico, Knob, Tx } from './kit';
+import { Blur, Breathe, C, Edge, Ico, Knob, Tap, Tx } from './kit';
 import { useActive } from './active';
 
 const NATIVE = Platform.OS !== 'web';
@@ -130,50 +130,206 @@ export interface RailStage {
   note?: string | null;
 }
 
+const ROW = 52;
+const DOT_Y = ROW / 2;
+
+/**
+ * Нить статусов. При открытии по пройденным этапам сверху вниз наливается свет: впереди — искра с ореолом,
+ * на каждом этапе точка подпрыгивает и от неё расходится кольцо; последний пройденный этап вспыхивает.
+ * Касание нити проигрывает путь заново. Всё на нативном драйвере.
+ */
 export function Rail({ stages }: { stages: RailStage[] }) {
+  const reduce = useRailReduce();
+  // до какого этапа идёт свет: последний пройденный (или отклонённый)
+  const lastLit = stages.reduce((m, s, i) => (s.state === 'done' || s.state === 'current' || s.state === 'rejected' ? i : m), 0);
+  const p = useRef(new Animated.Value(reduce ? lastLit : 0)).current;
+  const [run, setRun] = useState(0);
+  const [arrived, setArrived] = useState(0);
+  useEffect(() => {
+    if (reduce) {
+      p.setValue(lastLit);
+      return;
+    }
+    p.setValue(0);
+    const segs = Math.max(1, lastLit);
+    const a = Animated.sequence([Animated.delay(run ? 80 : 420), Animated.timing(p, { toValue: lastLit, duration: 520 * segs, easing: Easing.bezier(0.45, 0.05, 0.25, 1), useNativeDriver: NATIVE })]);
+    a.start(({ finished }) => {
+      if (finished) setArrived((n) => n + 1);
+      if (finished && NATIVE) void Haptics.impactAsync(stages[lastLit]?.state === 'rejected' ? Haptics.ImpactFeedbackStyle.Heavy : Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    });
+    return () => a.stop();
+  }, [p, lastLit, run, reduce, stages]);
+  const span = Math.max(1, lastLit) * ROW;
+  const endRejected = stages[lastLit]?.state === 'rejected';
   return (
-    <View>
-      {stages.map((s, i) => {
-        const next = stages[i + 1];
-        const last = i === stages.length - 1;
-        const rej = s.state === 'rejected';
-        const wait = s.state === 'future';
-        const dottedToNext = next && next.state === 'future';
-        return (
-          <View key={`${s.title}${i}`} style={{ height: 52, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-            {!last ? (
-              dottedToNext ? (
-                <View style={{ position: 'absolute', left: 11, top: 32, bottom: -16, width: 2, alignItems: 'center', justifyContent: 'space-between' }}>
-                  {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (
-                    <View key={k} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: C.mint }} />
-                  ))}
-                </View>
-              ) : (
-                <View style={{ position: 'absolute', left: 11, top: 30, bottom: -18, width: 2, borderRadius: 1, backgroundColor: next?.state === 'rejected' ? C.text : C.text, shadowColor: C.green, shadowOpacity: 1, shadowRadius: 6, shadowOffset: { width: 0, height: 0 } }} />
-              )
-            ) : null}
-            <View style={{ width: 24, alignItems: 'center' }}>
-              {wait ? (
-                <Breathe ms={1800}>
-                  <View style={{ width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: C.text, backgroundColor: C.bg }} />
-                </Breathe>
-              ) : (
-                <View style={{ width: 22, height: 22, borderRadius: 11, alignItems: 'center', justifyContent: 'center', backgroundColor: rej ? 'rgba(255,142,128,.2)' : 'rgba(87,230,196,.2)' }}>
-                  <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: rej ? C.coral : C.text }} />
-                </View>
-              )}
+    <Tap onPress={() => setRun((n) => n + 1)} label="Проиграть путь платежа" scale={1}>
+      <View>
+        {stages.map((s, i) => {
+          const next = stages[i + 1];
+          const last = i === stages.length - 1;
+          const rej = s.state === 'rejected';
+          const wait = s.state === 'future';
+          const dottedToNext = next && next.state === 'future';
+          const lit = i <= lastLit && !wait;
+          return (
+            <View key={`${s.title}${i}`} style={{ height: ROW, flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+              {!last ? (
+                dottedToNext ? (
+                  <View style={{ position: 'absolute', left: 11, top: 32, bottom: -16, width: 2, alignItems: 'center', justifyContent: 'space-between' }}>
+                    {[0, 1, 2, 3, 4, 5, 6, 7].map((k) => (
+                      <View key={k} style={{ width: 2, height: 2, borderRadius: 1, backgroundColor: C.mint }} />
+                    ))}
+                  </View>
+                ) : (
+                  // приглушённая основа — свет наливается поверх
+                  <View style={{ position: 'absolute', left: 11, top: 30, bottom: -18, width: 2, borderRadius: 1, backgroundColor: 'rgba(255,255,255,.16)' }} />
+                )
+              ) : null}
+              <View style={{ width: 24, alignItems: 'center' }}>
+                {wait ? (
+                  <Breathe ms={1800}>
+                    <View style={{ width: 12, height: 12, borderRadius: 6, borderWidth: 2, borderColor: C.text, backgroundColor: C.bg }} />
+                  </Breathe>
+                ) : (
+                  <RailDot i={i} p={p} rej={rej} lit={lit} final={i === lastLit ? arrived : 0} />
+                )}
+              </View>
+              <Animated.View style={{ flex: 1, opacity: lit ? p.interpolate({ inputRange: [i - 0.6, i], outputRange: [0.45, 1], extrapolate: 'clamp' }) : 1 }}>
+                <Tx size={17} w={500} ls={-0.01} c={rej ? C.coral : wait ? C.sec : C.text} lines={1}>
+                  {s.title}
+                </Tx>
+              </Animated.View>
+              <Tx size={14} c={C.sec}>
+                {s.time ?? (wait ? 'ждём банк' : '')}
+              </Tx>
             </View>
-            <Tx size={17} w={500} ls={-0.01} c={rej ? C.coral : wait ? C.sec : C.text} style={{ flex: 1 }} lines={1}>
-              {s.title}
-            </Tx>
-            <Tx size={14} c={C.sec}>
-              {s.time ?? (wait ? 'ждём банк' : '')}
-            </Tx>
-          </View>
-        );
-      })}
+          );
+        })}
+        {lastLit > 0 ? (
+          <>
+            {/* свет по пройденной части нити: наливается сверху вниз */}
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 11,
+                top: DOT_Y,
+                width: 2,
+                height: span,
+                borderRadius: 1,
+                backgroundColor: C.text,
+                shadowColor: C.green,
+                shadowOpacity: 1,
+                shadowRadius: 6,
+                shadowOffset: { width: 0, height: 0 },
+                transformOrigin: 'top center',
+                transform: [{ scaleY: p.interpolate({ inputRange: [0, lastLit], outputRange: [0, 1], extrapolate: 'clamp' }) }],
+              }}
+            />
+            {/* искра — бежит впереди света */}
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                left: 12 - 14,
+                top: DOT_Y - 14,
+                width: 28,
+                height: 28,
+                alignItems: 'center',
+                justifyContent: 'center',
+                opacity: p.interpolate({ inputRange: [0, 0.15, lastLit - 0.1, lastLit], outputRange: [0, 1, 1, 0], extrapolate: 'clamp' }),
+                transform: [{ translateY: p.interpolate({ inputRange: [0, lastLit], outputRange: [0, span], extrapolate: 'clamp' }) }],
+              }}
+            >
+              <View style={{ position: 'absolute', width: 28, height: 28, borderRadius: 14, backgroundColor: endRejected ? 'rgba(255,142,128,.28)' : 'rgba(87,230,196,.32)' }} />
+              <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: '#E9FFF8' }} />
+            </Animated.View>
+          </>
+        ) : null}
+      </View>
+    </Tap>
+  );
+}
+
+/** Точка этапа: загорается, когда до неё дошёл свет — подпрыгивает и пускает кольцо; финальная вспыхивает ярче. */
+function RailDot({ i, p, rej, lit, final }: { i: number; p: Animated.Value; rej: boolean; lit: boolean; final: number }) {
+  const on = (from: number, to: number) => (lit ? p.interpolate({ inputRange: [i - 0.12, i], outputRange: [from, to], extrapolate: 'clamp' }) : to);
+  const color = rej ? C.coral : C.text;
+  const halo = rej ? 'rgba(255,142,128,.2)' : 'rgba(87,230,196,.2)';
+  return (
+    <View style={{ width: 22, height: 22, alignItems: 'center', justifyContent: 'center' }}>
+      <Animated.View style={{ position: 'absolute', width: 22, height: 22, borderRadius: 11, backgroundColor: halo, opacity: on(0, 1) }} />
+      {lit ? (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            width: 22,
+            height: 22,
+            borderRadius: 11,
+            borderWidth: 1.5,
+            borderColor: rej ? C.coral : C.mint,
+            opacity: p.interpolate({ inputRange: [i - 0.05, i, i + 0.7], outputRange: [0, 0.9, 0], extrapolate: 'clamp' }),
+            transform: [{ scale: p.interpolate({ inputRange: [i - 0.05, i + 0.7], outputRange: [0.8, 2.4], extrapolate: 'clamp' }) }],
+          }}
+        />
+      ) : null}
+      <Animated.View
+        style={{
+          width: 12,
+          height: 12,
+          borderRadius: 6,
+          backgroundColor: color,
+          opacity: lit ? p.interpolate({ inputRange: [i - 0.12, i], outputRange: [0.35, 1], extrapolate: 'clamp' }) : 1,
+          transform: [{ scale: lit ? p.interpolate({ inputRange: [i - 0.12, i, i + 0.3], outputRange: [0.8, 1.5, 1], extrapolate: 'clamp' }) : 1 }],
+        }}
+      />
+      {final ? <RailFinal key={final} rej={rej} /> : null}
     </View>
   );
+}
+
+/** Финальный этап: когда свет дошёл — две волны расходятся от точки (новый key — новые волны). */
+function RailFinal({ rej }: { rej: boolean }) {
+  const w1 = useRef(new Animated.Value(0)).current;
+  const w2 = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    const a = Animated.stagger(180, [
+      Animated.timing(w1, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }),
+      Animated.timing(w2, { toValue: 1, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: NATIVE }),
+    ]);
+    a.start();
+    return () => a.stop();
+  }, [w1, w2]);
+  const wave = (v: Animated.Value) => (
+    <Animated.View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        width: 22,
+        height: 22,
+        borderRadius: 11,
+        borderWidth: 2,
+        borderColor: rej ? C.coral : C.mint,
+        opacity: v.interpolate({ inputRange: [0, 0.1, 1], outputRange: [0, 0.95, 0] }),
+        transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.8, 3.2] }) }],
+      }}
+    />
+  );
+  return (
+    <>
+      {wave(w1)}
+      {wave(w2)}
+    </>
+  );
+}
+
+function useRailReduce(): boolean {
+  const [r, setR] = useState(false);
+  useEffect(() => {
+    void AccessibilityInfo.isReduceMotionEnabled().then(setR);
+  }, []);
+  return r;
 }
 
 /** Полоса этапов в карточке документа (Doc): четыре точки на линии, подписи под ними, пройденная часть светится. */

@@ -13,7 +13,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Animated, Easing, Keyboard, PanResponder, Platform, ScrollView, View } from 'react-native';
 import { TXT, formatAccountTail, formatCountdown, formatMoney, paginate, plural, segmentsToText, type Block, type BlockOf, type CheckItem, type Chip, type ConfirmationCard, type TextLine } from '@app/shared';
-import { briefTurn, clientChip, fresh, isAutoBrief, isWhy } from '../src/dk/assistant';
+import { briefTurn, chatOpened, clientChip, fresh, isAutoBrief, isWhy } from '../src/dk/assistant';
 import { Expand, MoreToggle, SlideDown, useReducedMotion } from '../src/dk/motion';
 import { clearLaunch, noteOverlayClosed, peekLaunch, type LaunchOrigin, type Rect } from '../src/dk/launch';
 import { Morph, resetMorph, useMorph } from '../src/dk/morph';
@@ -108,6 +108,10 @@ export default function ChatScreen() {
   useState(() => morph.reset());
   useEffect(() => () => resetMorph(), []);
   const started = useRef(false);
+  // шарик сел (или чат открыт без полёта) — отложенный запрос можно отправлять
+  useEffect(() => {
+    if (!flying) chatOpened();
+  }, [flying]);
   useEffect(() => {
     if (!origin) return;
     const t = setTimeout(() => setFinTimeout(true), 120); // приветствие не замерилось — шарик просто растает
@@ -194,6 +198,9 @@ export default function ChatScreen() {
   const turns = allTurns.slice(from);
   const hidden = from;
   const waiting = !!thread && after === null && !turns.length;
+  // открыли из виджета с отложенным запросом (замечания): Фин садится наверху и остаётся там,
+  // а ответ появляется под ним — без подмены приветствия ходом
+  const keepFin = useRef(thread === 'pending' && !!origin).current;
   const last = turns[turns.length - 1];
   if (expectFin.current === null) expectFin.current = waiting || !turns.length;
   const model = chat.health?.llm === 'ok';
@@ -300,9 +307,9 @@ export default function ChatScreen() {
                 </Gl>
               </Tap>
             ) : null}
-            {waiting ? (
+            {waiting || (keepFin && turns.length) ? (
               <Rise dy={origin ? 0 : 10} ms={360}>
-                <Hello mood="think" finRef={finRef} hide={flying} onFin={onFin} />
+                <Hello mood={waiting ? 'think' : 'idle'} finRef={finRef} hide={flying} onFin={onFin} />
               </Rise>
             ) : !turns.length ? (
               <Rise dy={origin ? 0 : 10} ms={420}>

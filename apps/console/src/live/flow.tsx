@@ -1,7 +1,7 @@
 /**
- * Схема Фина: части системы — белые матовые карточки, связи — тонкие изогнутые линии. Каждое настоящее событие
- * шлюза — импульс: по линии мягко пробегает светящийся сигнал с хвостом (кусок штриха со свечением, едет по
- * stroke-dashoffset), карточка-получатель тихо загорается, и в ней появляется настоящая цифра.
+ * Схема Фина: части системы — графитовые карточки с тонкой рамкой, связи — тонкие изогнутые линии. Каждое настоящее
+ * событие шлюза — сигнал: по линии пробегает короткий штрих с хвостом (едет по stroke-dashoffset), рамка
+ * узла-получателя на миг подсвечивается, и в нём появляется настоящая цифра.
  * Сигналы идут друг за другом, а не пачкой, чтобы глаз успевал следить. Без частиц и неона.
  */
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from 'react';
@@ -105,11 +105,6 @@ export const Flow = forwardRef<FlowHandle, { busy: boolean }>(function Flow({ bu
     <div className="flow" ref={wrap}>
       <div className="flow-stage" style={{ width: W, height: H, transform: `translate(-50%, -50%) scale(${k})` }}>
       <svg viewBox={`0 0 ${W} ${H}`} className="flow-svg" aria-hidden>
-        <defs>
-          <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
-            <feGaussianBlur stdDeviation="5" />
-          </filter>
-        </defs>
         {(Object.keys(EDGES) as EdgeKey[]).map((e) => (
           <path key={e} d={EDGES[e]} className={`edge ${e === 'sign-submit' || e === 'submit-bank' ? 'edge-write' : ''}`} />
         ))}
@@ -150,12 +145,12 @@ function Signal({ run }: { run: Run }) {
     el.style.strokeDasharray = `${seg} ${len + seg}`;
     const from = run.rev ? -len : seg;
     const to = run.rev ? seg : -len;
-    el.animate([{ strokeDashoffset: from }, { strokeDashoffset: to }], { duration: 650 + len * 0.9, easing: 'cubic-bezier(0.45, 0, 0.25, 1)', fill: 'forwards' });
+    el.animate([{ strokeDashoffset: from }, { strokeDashoffset: to }], { duration: 650 + len * 0.9, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
   };
   return (
     <g className={`signal sig-${run.kind}`}>
-      <path ref={(el) => start(el, 120)} d={EDGES[run.edge]} className="sig-glow" filter="url(#soft)" />
-      <path ref={(el) => start(el, 70)} d={EDGES[run.edge]} className="sig-core" />
+      <path ref={(el) => start(el, 90)} d={EDGES[run.edge]} className="sig-trail" />
+      <path ref={(el) => start(el, 28)} d={EDGES[run.edge]} className="sig-core" />
     </g>
   );
 }
@@ -164,22 +159,9 @@ export function FinOrb({ busy = false, size = 54 }: { busy?: boolean; size?: num
   return (
     <span className={`fin ${busy ? 'fin-busy' : ''}`} style={{ width: size, height: size }}>
       <svg viewBox="0 0 100 100" width={size} height={size}>
-        <defs>
-          <radialGradient id="fb" cx="34%" cy="28%" r="78%" fx="30%" fy="22%">
-            <stop offset="0" stopColor="#7FF2D6" />
-            <stop offset="0.28" stopColor="#2FB8A3" />
-            <stop offset="0.66" stopColor="#11706F" />
-            <stop offset="1" stopColor="#073B3F" />
-          </radialGradient>
-          <radialGradient id="fh" cx="50%" cy="50%" r="50%">
-            <stop offset="0" stopColor="#E9FFF8" stopOpacity="0.85" />
-            <stop offset="1" stopColor="#E9FFF8" stopOpacity="0" />
-          </radialGradient>
-        </defs>
-        <circle cx="50" cy="50" r="48.5" fill="url(#fb)" />
-        <ellipse cx="34" cy="26" rx="20" ry="12" fill="url(#fh)" transform="rotate(-24 34 26)" />
-        <rect className="fin-eye" x="38.6" y="34.5" width="8.8" height="25" rx="4.4" fill="#fff" />
-        <rect className="fin-eye" x="52.6" y="34.5" width="8.8" height="25" rx="4.4" fill="#fff" />
+        <circle cx="50" cy="50" r="50" fill="#1F8F7E" />
+        <rect className="fin-eye" x="36" y="33" width="10" height="28" rx="5" fill="#EEF0F5" />
+        <rect className="fin-eye" x="54" y="33" width="10" height="28" rx="5" fill="#EEF0F5" />
       </svg>
     </span>
   );
@@ -188,7 +170,7 @@ export function FinOrb({ busy = false, size = 54 }: { busy?: boolean; size?: num
 // тонкие линейные значки 24×24
 function Svg({ d }: { d: string[] }) {
   return (
-    <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
       {d.map((p) => (
         <path key={p} d={p} />
       ))}
@@ -199,7 +181,8 @@ function IcoPhone() {
   return <Svg d={['M8 3h8a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z', 'M11 18h2']} />;
 }
 function IcoSpark() {
-  return <Svg d={['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z']} />;
+  // разбор фразы в поля: строка текста → скобки JSON
+  return <Svg d={['M8 4H7a2 2 0 0 0-2 2v3a2 2 0 0 1-2 2 2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h1', 'M16 4h1a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2 2 2 0 0 0-2 2v3a2 2 0 0 1-2 2h-1']} />;
 }
 function IcoPlan() {
   return <Svg d={['M5 6h14', 'M5 12h10', 'M5 18h6', 'M18 15l2 2-2 2']} />;
