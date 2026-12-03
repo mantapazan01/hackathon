@@ -80,6 +80,11 @@ export class Gateway {
     return r ? this.rowToSession(r) : null;
   }
 
+  /** Новый пропуск в банк для сессии (старый истёк: сессия живёт дольше 12 часов пропуска). */
+  setToken(sessionId: string, token: string) {
+    this.db.prepare('UPDATE sessions SET token = ? WHERE id = ?').run(token, sessionId);
+  }
+
   getSession(id: string): SessionRow | null {
     const r = this.db.prepare('SELECT * FROM sessions WHERE id = ? AND closed = 0').get(id) as { id: string; client_id: string; token: string; state: string } | undefined;
     return r ? this.rowToSession(r) : null;

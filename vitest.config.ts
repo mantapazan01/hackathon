@@ -16,6 +16,8 @@ export default defineConfig({
           fileParallelism: false,
         },
       },
+      // замер разбора на наборах фраз (pnpm bench:nlu) — не входит в pnpm test и в приёмку
+      { test: { name: 'bench', root: './test/bench', include: ['**/*.bench.test.ts'], testTimeout: 3600000, hookTimeout: 120000, fileParallelism: false } },
     ],
   },
 });

@@ -6,13 +6,14 @@
  * тёмное меню. Содержимое прокручивается вместе с шапкой.
  */
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import { formatAccountTail, formatDayMonth, formatMoney, formatMoneyParts, plural, type ShellDocRow, type ShellHome } from '@app/shared';
+import { formatAccountTail, formatDayMonth, formatMoney, plural, type ShellDocRow, type ShellHome } from '@app/shared';
 import { openChat, useAskFin, useFreshChat } from '../../src/dk/assistant';
-import { C, Gl, Ico, Skel, Stagger, Tap, Tx, shortName, useFrame } from '../../src/dk/kit';
+import { Appear, C, Gl, Ico, Skel, Tap, Tx, shortName, useFrame } from '../../src/dk/kit';
 import { Avatar, L, Lc, LightScreen, TEAL, Tag, TealBar, TealFill } from '../../src/dk/light';
 import { PullScroll, PullSeam } from '../../src/dk/pull';
+import { TotalTicker } from '../../src/dk/ticker';
 import { api } from '../../src/net/gateway';
 import { useSession } from '../../src/state/session';
 import { toast } from '../../src/ui/toast';
@@ -26,24 +27,46 @@ const I = {
   more: ['M6 12h.01', 'M12 12h.01', 'M18 12h.01'],
 };
 
+// высота тёмной шапки: строка клиента, приветствие, сумма, «Хватит до», счета, действия
+const HERO_H = 460;
+
+/** «Добрый вечер, Дмитрий» — по времени на телефоне; имя — из ФИО ИП (второе слово после «ИП»). */
+function greeting(clientName: string): string {
+  const h = new Date().getHours();
+  const part = h < 5 ? 'Доброй ночи' : h < 12 ? 'Доброе утро' : h < 18 ? 'Добрый день' : h < 23 ? 'Добрый вечер' : 'Доброй ночи';
+  const words = clientName.replace(/^ИП\s+/, '').split(/\s+/);
+  const first = /^ИП\s/.test(clientName) && words.length >= 2 ? words[1] : '';
+  return first ? `${part}, ${first}` : part;
+}
+
 export default function Shell() {
-  const { session, logout } = useSession();
+  const { session, logout, chat } = useSession();
   const askFin = useAskFin();
   const freshChat = useFreshChat();
   const { dy } = useFrame();
   const [home, setHome] = useState<ShellHome | null>(null);
   const load = useCallback(() => (session ? api.home(session.sessionId).then(setHome) : Promise.resolve()), [session]);
   // каждый вход на главную — заново мягкий каскад (сумма, счета, действия, Фин, операции); данные обновляются тихо
+  // на главной ли пользователь: отсчёт остатка играет только у него на глазах
+  const [focused, setFocused] = useState(false);
   useFocusEffect(
     useCallback(() => {
+      setFocused(true);
       load().catch(() => undefined);
+      return () => setFocused(false);
     }, [load]),
   );
+  // банк сменил статус документа (платёж исполнен) — тихо обновить остаток; на главной сумма сразу отсчитается
+  const docSig = Object.entries(chat.docs)
+    .map(([id, d]) => `${id}:${d.statusId}`)
+    .join(',');
+  useEffect(() => {
+    if (docSig) load().catch(() => undefined);
+  }, [docSig, load]);
   if (!session) return <LightScreen />;
   const ol = home?.outlook ?? null;
   const name = shortName(session.clientName, true);
   const letter = (name.replace(/^ИП\s+/, '')[0] ?? 'И').toUpperCase();
-  const total = home ? formatMoneyParts(home.totalKopecks) : null;
   const actions: Array<{ label: string; icon: string[]; go: () => void }> = [
     { label: 'Платёж', icon: I.pay, go: () => router.push('/pay') },
     { label: 'Реквизиты', icon: I.req, go: () => router.push({ pathname: '/notice', params: { kind: 'requisites' } }) },
@@ -57,10 +80,10 @@ export default function Shell() {
       {/* потянуть вниз — обновить остаток, прогноз и операции; из-под шапки выкатывается Фин */}
       <PullScroll onRefresh={load} tint={TEAL[0]} contentContainerStyle={{ paddingBottom: 120 }}>
         {/* тёмная шапка — часть ленты: уезжает вверх вместе с содержимым */}
-        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: 428 + dy, borderBottomLeftRadius: 34, borderBottomRightRadius: 34, shadowColor: '#06282C', shadowOpacity: 0.3, shadowRadius: 22, shadowOffset: { width: 0, height: 20 } }}>
+        <View style={{ position: 'absolute', left: 0, right: 0, top: 0, height: HERO_H + dy, borderBottomLeftRadius: 34, borderBottomRightRadius: 34, shadowColor: '#06282C', shadowOpacity: 0.3, shadowRadius: 22, shadowOffset: { width: 0, height: 20 } }}>
           {/* продолжение шапки вверх — часть самой шапки: у неё нет верхнего края, и тень не рисует стык при оттягивании */}
           <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: -800, height: 801, backgroundColor: TEAL[0] }} />
-          <TealFill radius={[0, 0, 34, 34]} />
+          <TealFill radius={[0, 0, 34, 34]} live />
           <PullSeam tint={TEAL[0]} />
         </View>
         {/* строка клиента — вне каскада появления и без «сжатия» при касании: имя не съезжает ни при входе, ни при свайпе */}
@@ -91,28 +114,26 @@ export default function Shell() {
             </Tap>
           </View>
         </View>
-        <Stagger step={80} style={{ paddingHorizontal: 20 }}>
+        {/* тёмная шапка стоит на месте; белое (виджет Фина, операции) наплывает плавно */}
+        <View style={{ paddingHorizontal: 20 }}>
           {/* сумма и всё, что к ней относится (подпись, «Хватит до», счета) — по центру */}
-          <View style={{ marginTop: 16, alignItems: 'center' }}>
-            <Tx size={14} c="rgba(255,255,255,.66)" center>
-              Всего на счетах, BYN
+          <View style={{ marginTop: 14, alignItems: 'center' }}>
+            <Tx size={16} w={500} c="#86F3D8" center style={{ marginBottom: 8 }}>
+              {greeting(session.clientName)}
             </Tx>
-            <View style={{ marginTop: 4, height: 56, justifyContent: 'center', alignSelf: 'stretch', alignItems: 'center' }}>
-              {total ? (
-                // сумма — тема «остаток»: Фин разбирает «Какой остаток на счёте?»
-                <Tap onPress={() => askFin('Какой остаток на счёте?', { source: 'quick_action', payload: { intent: 'BALANCE' } })} label="Спросить Фина об остатке" scale={0.97}>
-                  <Tx size={52} w={600} ls={-0.035} lh={1.06} c="#fff" lines={1} center>
-                    {total.sign}
-                    {total.whole}
-                    <Tx size={52} w={600} ls={-0.035} lh={1.06} c="rgba(255,255,255,.42)">
-                      {total.frac}
-                    </Tx>
-                  </Tx>
-                </Tap>
-              ) : (
-                <Skel w={240} h={46} />
-              )}
-            </View>
+            {home ? (
+              // сумма — тема «остаток»: Фин разбирает «Какой остаток на счёте?»; после платежа — отсчёт к новому остатку
+              <TotalTicker sid={session.sessionId} kopecks={home.totalKopecks} focused={focused} onPress={() => askFin('Какой остаток на счёте?', { source: 'quick_action', payload: { intent: 'BALANCE' } })} />
+            ) : (
+              <>
+                <Tx size={14} c="rgba(255,255,255,.66)" center>
+                  Всего на счетах, BYN
+                </Tx>
+                <View style={{ marginTop: 4, height: 56, justifyContent: 'center', alignSelf: 'stretch', alignItems: 'center' }}>
+                  <Skel w={240} h={46} />
+                </View>
+              </>
+            )}
             <View style={{ marginTop: 8, height: 19 }}>
               {ol?.runwayDate ? (
                 // «Хватит до…» — тема «прогноз»: та же подсказка, что в чате (намерение FORECAST)
@@ -131,7 +152,7 @@ export default function Shell() {
           <View style={{ marginTop: 18, flexDirection: 'row', justifyContent: 'center', gap: 8 }}>
             {(home?.accounts ?? [null, null]).slice(0, 2).map((a, i) =>
               a ? (
-                <Tap key={a.accountNumber} onPress={() => router.navigate({ pathname: '/bank/docs', params: { filter: 'all' } })} label={`Счёт ${formatAccountTail(a.accountNumber)}`} scale={0.97} style={{ flex: 1 }}>
+                <Tap key={a.accountNumber} onPress={() => router.push({ pathname: '/notice', params: { kind: 'requisites', account: a.accountNumber } })} label={`Счёт ${formatAccountTail(a.accountNumber)}: реквизиты`} scale={0.97} style={{ flex: 1 }}>
                   <Gl r={20} style={{ height: 62, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', gap: 2 }}>
                     <Tx size={12} c="rgba(255,255,255,.62)" center>
                       Счёт {formatAccountTail(a.accountNumber)}
@@ -158,14 +179,21 @@ export default function Shell() {
               </Tap>
             ))}
           </View>
-          <View style={{ marginTop: 34 }}>
+          {/* виджет Фина — ниже края тёмной шапки; проявляется на месте (без сдвига): в него садится Фин из угла */}
+          <Appear dy={0} from={1}>
+          <View style={{ marginTop: 52 }}>
             <TealBar
               title="Спросите или поручите"
               sub="Фин на связи"
               onPress={freshChat}
               halo
+              launch
+              dock="home"
             />
           </View>
+          </Appear>
+          {/* карточка операций всплывает снизу, строки — следом */}
+          <Appear base={140}>
           <Lc style={{ marginTop: 12, paddingHorizontal: 16, paddingBottom: 6 }}>
             <View style={{ height: 50, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
               <Tx size={17} w={600} ls={-0.01} c={L.text}>
@@ -178,21 +206,25 @@ export default function Shell() {
               </Tap>
             </View>
             {/* операции поднимаются по одной; пришли после скелета — тоже плавно */}
-            <Stagger base={home ? 160 : 0} step={60}>
+            <Appear base={home ? 220 : 0} step={60} dy={12}>
               {(home?.recent ?? []).map((r, i, arr) => (
-                <OpRow key={`r${r.id ?? r.draftId ?? i}`} r={r} last={i === arr.length - 1} />
+                <OpRow key={`r${r.id ?? r.draftId ?? i}`} r={r} last={i === arr.length - 1} avatar={false} />
               ))}
               {!home ? [0, 1, 2].map((i) => <Skel key={`s${i}`} w="100%" h={44} r={12} style={{ marginBottom: 14, backgroundColor: 'rgba(22,24,26,.06)' }} />) : null}
-            </Stagger>
+            </Appear>
           </Lc>
-        </Stagger>
+          </Appear>
+        </View>
       </PullScroll>
     </LightScreen>
   );
 }
 
-/** Строка операции 64 на светлой карточке: буква-аватар, получатель, дата (и метка статуса), сумма. */
-export function OpRow({ r, last, tag }: { r: ShellDocRow; last?: boolean; tag?: boolean }) {
+/**
+ * Строка операции 64 на светлой карточке: буква-аватар, получатель, дата (и метка статуса), сумма.
+ * На главной — без аватара (avatar={false}): только имя, дата и сумма.
+ */
+export function OpRow({ r, last, tag, avatar = true }: { r: ShellDocRow; last?: boolean; tag?: boolean; avatar?: boolean }) {
   const { session } = useSession();
   const open = () => {
     if (r.id) router.push({ pathname: '/doc/[id]', params: { id: String(r.id) } });
@@ -203,7 +235,7 @@ export function OpRow({ r, last, tag }: { r: ShellDocRow; last?: boolean; tag?: 
   return (
     <Tap onPress={open} label={r.payeeName} scale={0.98}>
       <View style={{ height: 64, flexDirection: 'row', alignItems: 'center', gap: 12, borderBottomWidth: last ? 0 : 1, borderBottomColor: L.line }}>
-        <Avatar name={r.payeeName} />
+        {avatar ? <Avatar name={r.payeeName} /> : null}
         <View style={{ flex: 1, minWidth: 0 }}>
           <Tx size={16} w={500} c={L.text} lines={1}>
             {r.payeeName}

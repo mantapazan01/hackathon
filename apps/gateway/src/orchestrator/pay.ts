@@ -19,6 +19,7 @@ import {
   parseAmount,
   wireToKopecks,
   type Chip,
+  type Requisites,
   type DocView,
   type NluResult,
   type Seg,
@@ -45,6 +46,10 @@ export interface PayExtra {
   payeeAccount?: string | null;
   /** Изменение открытой карточки (TXT-CARD-REPLACED). */
   replace?: boolean;
+  /** Вставленные реквизиты (tz/08, 3.5): получатель — из сообщения пользователя. */
+  requisites?: Requisites | null;
+  /** Получатель черновика из вставленных реквизитов (source 'pasted'): при изменении и «Вернуться к платежу» — как был. */
+  payee?: PaymentProject['payee'] | null;
 }
 
 interface AmountOk {
@@ -54,9 +59,9 @@ interface AmountOk {
 }
 
 /** Сумма из текста пользователя (детерминированный разборщик 3.3; значение модели — только подсказка). */
-function amountFromText(ctx: TurnContext, nlu: NluResult): { kind: 'none' } | { kind: 'reply'; reply: Reply } | ({ kind: 'ok' } & AmountOk) {
-  const pa = parseAmount(ctx.userText);
-  const cur = nlu.currency ?? detectCurrency(ctx.userText);
+function amountFromText(ctx: TurnContext, nlu: NluResult, text = ctx.userText): { kind: 'none' } | { kind: 'reply'; reply: Reply } | ({ kind: 'ok' } & AmountOk) {
+  const pa = parseAmount(text);
+  const cur = nlu.currency ?? detectCurrency(text);
   if (pa.kind === 'none') return { kind: 'none' };
   if (cur === 'OTHER') return { kind: 'reply', reply: simple('TXT-BAD-CURRENCY', TXT['TXT-BAD-CURRENCY'], {}, { kind: 'badCurrency', slots: {} }) };
   if (pa.kind === 'many') {
@@ -235,6 +240,7 @@ export async function payRepeat(ctx: TurnContext, nlu: NluResult, extra: PayExtr
 }
 
 export async function payNew(ctx: TurnContext, nlu: NluResult, extra: PayExtra = {}): Promise<Reply> {
+  if (extra.requisites) return payFromRequisites(ctx, nlu, extra);
   let amount: AmountOk | null = null;
   if (extra.amountKopecks) amount = { kopecks: extra.amountKopecks, raw: '', fact: ctx.facts.user(ctx.userMessageId, 'money', extra.amountKopecks, formatMoney(extra.amountKopecks), 'сумма платежа') };
   else {
@@ -281,6 +287,10 @@ export async function payNew(ctx: TurnContext, nlu: NluResult, extra: PayExtra =
   const hist = await loadHistory(ctx);
   const cands = buildCandidates(d.dir, hist.docs);
   let cp: Candidate | null = extra.cpKey ? cands.find((c) => c.unp === extra.cpKey) ?? null : null;
+  // черновик из вставленных реквизитов: получатель — как в сообщении, даже если УНП есть в справочнике (счёт не подменяем)
+  if (extra.payee && extra.cpKey === extra.payee.unp) {
+    return payFromRequisites(ctx, nlu, { ...extra, requisites: { account: extra.payee.account, accountValid: checkIbanBY(extra.payee.account).ok, unp: extra.payee.unp, name: extra.payee.name, bic: extra.payee.bic, amount: { kind: 'none' }, amountRaw: null, purpose: extra.purpose ?? null, rest: '' } });
+  }
   if (!cp) {
     const r = resolveMention(nlu.counterparty, ctx.userText, cands);
     const carry = amount ? { amountKopecks: amount.kopecks } : {};
@@ -346,6 +356,87 @@ export async function payNew(ctx: TurnContext, nlu: NluResult, extra: PayExtra =
     purpose,
     payee,
     payeeSource: dirEntry ? { kind: 'directory' } : lastDoc ? { kind: 'history', doc: lastDoc } : { kind: 'user' },
+    sample: null,
+    replace: extra.replace,
+    draftId: extra.draftId ?? null,
+  });
+}
+
+/**
+ * Платёж по вставленным реквизитам (tz/08, 3.5; tz/03, 4.5): получатель — из сообщения пользователя (источник «ваше сообщение»),
+ * сверка со справочником и историей — правилами R-B2, R-B3; недостающая сумма и назначение спрашиваются обычными вопросами.
+ */
+async function payFromRequisites(ctx: TurnContext, nlu: NluResult, extra: PayExtra): Promise<Reply> {
+  const req = extra.requisites!;
+  let amount: AmountOk | null = null;
+  if (extra.amountKopecks) amount = { kopecks: extra.amountKopecks, raw: '', fact: ctx.facts.user(ctx.userMessageId, 'money', extra.amountKopecks, formatMoney(extra.amountKopecks), 'сумма платежа') };
+  else if (req.rest) {
+    const a = amountFromText(ctx, nlu, req.rest);
+    if (a.kind === 'reply') {
+      // «какую сумму?» — ответ придёт текстом (или чипом без нагрузки) в уточнение, где лежат сами реквизиты
+      if (a.reply.templateIds.includes('TXT-ASK-AMOUNT-WHICH')) {
+        ctx.updateState((s) => {
+          if (s.pendingClarification) s.pendingClarification.resolved = { ...(s.pendingClarification.resolved ?? {}), requisites: req };
+        });
+        a.reply.chips = a.reply.chips.map((c) => (c.label === 'Почему?' ? c : chip(c.label, { intent: 'ANSWER' })));
+      }
+      return a.reply;
+    }
+    if (a.kind === 'ok') amount = a;
+  }
+  const prof = await loadProfile(ctx);
+  if (!prof.client.accounts.length) return noAccounts();
+  const d = await loadDirectory(ctx);
+  const hist = await loadHistory(ctx);
+  const account = normalizeIban(req.account ?? '');
+  const known = (req.unp ? d.dir.find((e) => e.unp === req.unp) : null) ?? d.dir.find((e) => normalizeIban(e.account) === account) ?? null;
+  const knownDoc = sortDocsDesc(hist.docs.filter((x) => (req.unp && x.payeeUnp === req.unp) || normalizeIban(x.payeeAccount) === account))[0] ?? null;
+  const name = req.name ?? known?.name ?? knownDoc?.payeeName ?? '';
+  const unp = req.unp ?? known?.unp ?? knownDoc?.payeeUnp ?? '';
+  // банк получателя — по БИК из сообщения или по коду банка в счёте (знаки 5–8), из справочника и истории
+  const code = account.slice(4, 8);
+  const sameBank =
+    d.dir.find((e) => (req.bic ? e.bic === req.bic : normalizeIban(e.account).slice(4, 8) === code)) ??
+    null;
+  const sameBankDoc = sameBank ? null : hist.docs.find((x) => (req.bic ? x.payeeBic === req.bic : normalizeIban(x.payeeAccount).slice(4, 8) === code)) ?? null;
+  const bic = req.bic ?? sameBank?.bic ?? sameBankDoc?.payeeBic ?? '';
+  const bankName = sameBank?.bankName ?? sameBankDoc?.payeeBankName ?? '';
+  const who = name || 'получателю';
+  ctx.emitParsed?.({ cp: name || undefined, amountKopecks: amount?.kopecks });
+  if (!amount) {
+    ctx.updateState((s) => {
+      s.pendingClarification = { param: 'amount', intent: 'PAY_NEW', nlu: { ...nlu, counterparty: name || null }, options: [], askedTurnId: ctx.turnId, resolved: { requisites: req } };
+    });
+    ctx.log('clarification.asked', { param: 'amount', reason: 'missing', options: [] });
+    return { blocks: [textBlock('TXT-ASK-AMOUNT', [tl(TXT['TXT-ASK-AMOUNT'], { cp_name: who })])], chips: [whyChip()], templateIds: ['TXT-ASK-AMOUNT'], status: 'waiting_user' };
+  }
+  const purpose = extra.purpose ?? req.purpose ?? nlu.purpose;
+  if (!purpose) {
+    ctx.updateState((s) => {
+      s.pendingClarification = { param: 'purpose', intent: 'PAY_NEW', nlu: { ...nlu, counterparty: name || null }, options: [], askedTurnId: ctx.turnId, resolved: { requisites: req, amountKopecks: amount!.kopecks } };
+    });
+    ctx.log('clarification.asked', { param: 'purpose', reason: 'missing', options: [] });
+    return { blocks: [textBlock('TXT-ASK-PURPOSE', [tl(TXT['TXT-ASK-PURPOSE'])])], chips: [whyChip()], templateIds: ['TXT-ASK-PURPOSE'], status: 'waiting_user' };
+  }
+  ctx.updateState((s) => (s.pendingClarification = null));
+  const payee: PaymentProject['payee'] = { name, unp, account, bankName, bic, countryCode: '112' };
+  const accounts = prof.client.accounts.map((a) => a.accountNumber);
+  let payerAccount = (extra.accountHint ?? nlu.account_hint) ? matchAccount(accounts, (extra.accountHint ?? nlu.account_hint)!) : null;
+  if (!payerAccount && knownDoc && accounts.includes(knownDoc.payerAccount)) payerAccount = knownDoc.payerAccount;
+  return preparePayment(ctx, {
+    nlu: { ...nlu, intent: 'PAY_NEW', counterparty: name || null },
+    source: 'pasted',
+    client: prof.client,
+    dir: d.dir,
+    dirFact: d.fact,
+    hist: hist.docs,
+    histFact: hist.fact,
+    histCall: hist.call,
+    payerAccount,
+    amount,
+    purpose,
+    payee,
+    payeeSource: { kind: 'user' },
     sample: null,
     replace: extra.replace,
     draftId: extra.draftId ?? null,
@@ -564,6 +655,7 @@ export async function modifyOpenDraft(ctx: TurnContext, draft: Draft, change: { 
     accountHint: change.accountHint ?? draft.payerAccount.slice(-4),
     replace: true,
     draftId: draft.draftId,
+    payee: draft.source === 'pasted' ? draft.payee : null,
   };
   // черновик изменён → новый createKey не нужен: документ в банке ещё не создавался
   return draft.sample ? payRepeat(ctx, nlu, extra) : payNew(ctx, nlu, extra);

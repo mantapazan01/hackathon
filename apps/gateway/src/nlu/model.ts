@@ -4,8 +4,9 @@
  * рассуждения выключены, ПАРАМЕТР tools НЕ ПЕРЕДАЁТСЯ НИКОГДА (INV-5).
  * Проверка ответа кодом — 2.2. Здоровье — tz/11-models.md, 5.3.
  */
-import { DOC_PLAN_JSON_SCHEMA, NLU_JSON_SCHEMA, NluResultSchema, digitsPresent, emptyNlu, validateDocPlan, type DocPlan, type NluResult } from '@app/shared';
+import { DOC_PLAN_JSON_SCHEMA, NLU_JSON_SCHEMA, NluResultSchema, digitsPresent, emptyNlu, parseAmount, validateDocPlan, type DocPlan, type NluResult } from '@app/shared';
 import { CHAT_PROMPT, DOC_PLAN_PROMPT, SYSTEM_PROMPT, userPrompt } from './prompt';
+import { normText, parsePeriodRu, restoreForm } from './rules';
 
 export interface ModelConfig {
   baseUrl: string;
@@ -75,6 +76,8 @@ const CHAT_BANNED = [
   /(перев[её]л|отправил|оплатил|подписал|выполнил|списал|зачислил|готово|сделано)/iu,
   /(парол|код из|cvv|номер карт|https?:|www\.)/iu,
   /[<>{}[\]*#`]/u,
+  // на «вы», как велит промпт: «извини», «тебе», «твой» — признак сбоя тона
+  /(?<!\p{L})(извини|прости|тебе|тебя|твой|твоя|твои|твоих|скажи|напиши|давай)(?!\p{L})/iu,
 ];
 
 /** Проверка разговорного ответа кодом: null — не годится (тогда твёрдый TXT-SMALLTALK). */
@@ -93,6 +96,7 @@ export function checkChatReply(raw: string): string | null {
 
 export type DocPlanOutcome = { ok: true; plan: DocPlan; latencyMs: number } | { ok: false; reason: string; latencyMs: number };
 
+const PERIOD_KINDS = new Set(['none', 'today', 'yesterday', 'last_n_days', 'this_week', 'this_month', 'last_month', 'month', 'range']);
 const norm = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[\s\u00a0]+/g, ' ').trim();
 
 /**
@@ -110,6 +114,31 @@ export function fillMissing(json: unknown): unknown {
   out.period = Object.fromEntries(Object.keys(bp).map((k) => [k, per[k] === undefined ? bp[k] : per[k]]));
   if (j.intent === undefined) out.intent = undefined; // без намерения — не принимаем
   return out;
+}
+
+/**
+ * Починка ответа модели до проверки (Q-47): модель часто понимает фразу, но ставит название в начальной форме
+ * («Ива» вместо «Иве») или пишет сумму цифрами («2000» вместо «пару тысяч»). Раньше такой ответ отбрасывался целиком,
+ * и фраза уходила в правила. Теперь поле приводится к фрагменту текста, а если его в тексте нет — обнуляется
+ * (сумма — берётся детерминированным разборщиком). Гарантия 2.2 та же: каждое поле — дословно из фразы или пусто.
+ */
+export function repairModelNlu(n: NluResult, text: string): NluResult {
+  const t = norm(text);
+  const sub = (v: string | null) => v === null || t.includes(norm(v));
+  const r = { ...n };
+  if (r.counterparty && !sub(r.counterparty)) {
+    const fixed = restoreForm(r.counterparty, text);
+    r.counterparty = sub(fixed) ? fixed : null;
+  }
+  if (r.amount !== null && !digitsPresent(text, r.amount) && !t.includes(norm(r.amount))) {
+    const a = parseAmount(text);
+    r.amount = a.kind === 'one' ? a.raw : null;
+  }
+  if (!sub(r.purpose)) r.purpose = null;
+  if (!sub(r.purpose_query)) r.purpose_query = null;
+  if (r.amount_min !== null && !digitsPresent(text, r.amount_min)) r.amount_min = null;
+  if (r.amount_max !== null && !digitsPresent(text, r.amount_max)) r.amount_max = null;
+  return r;
 }
 
 /** Проверка ответа модели кодом (tz/08, 2.2). null — принят; строка — причина отказа. */
@@ -179,12 +208,19 @@ export class ModelClient {
       } catch {
         return this.fail({ ok: false, reason: 'invalid_json', latencyMs });
       }
-      const parsed = NluResultSchema.safeParse(fillMissing(json));
+      // период с видом не из списка («week», «quarter») — берём период из самой фразы, остальное от модели сохраняем
+      const filled = fillMissing(json) as Record<string, unknown> | undefined;
+      if (filled && typeof filled === 'object') {
+        const kind = (filled.period as { kind?: unknown } | undefined)?.kind;
+        if (!PERIOD_KINDS.has(String(kind))) filled.period = parsePeriodRu(normText(text)).period;
+      }
+      const parsed = NluResultSchema.safeParse(filled);
       if (!parsed.success) return this.fail({ ok: false, reason: 'schema', detail: parsed.error.issues[0]?.message, latencyMs });
       this.ok(latencyMs);
-      const why = validateModelNlu(parsed.data, text);
+      const repaired = repairModelNlu(parsed.data, text);
+      const why = validateModelNlu(repaired, text);
       if (why) return { ok: false, reason: 'rejected', detail: why, latencyMs };
-      return { ok: true, nlu: parsed.data, latencyMs, modelId: body.model ?? this.cfg.model ?? 'model' };
+      return { ok: true, nlu: repaired, latencyMs, modelId: body.model ?? this.cfg.model ?? 'model' };
     } catch (e) {
       const latencyMs = Date.now() - started;
       return this.fail({ ok: false, reason: ctrl.signal.aborted ? 'timeout' : 'down', detail: String((e as Error).message), latencyMs });

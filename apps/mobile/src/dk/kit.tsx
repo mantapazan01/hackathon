@@ -8,6 +8,7 @@ import { BlurView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect } from 'expo-router';
+import { useActive } from './active';
 import { Children, isValidElement, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
@@ -26,6 +27,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from 'react-native';
+import { justClosedOverlay } from './launch';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, Ellipse, LinearGradient as SvgLinear, Path, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { formatDate, formatMoneyParts } from '@app/shared';
@@ -268,7 +270,9 @@ export function Gl({
   children,
   style,
   shadow = true,
-  blur = true,
+  // настоящее размытие под каждым стеклом на телефоне — самое дорогое в интерфейсе (а над живым сиянием шапки
+  // оно пересчитывается каждый кадр): по умолчанию только в вебе, на телефоне — плотнее заливка того же стекла
+  blur = WEB,
   bg,
 }: {
   r?: number | [number, number, number, number];
@@ -284,7 +288,7 @@ export function Gl({
     <View style={[radius, shadow ? styles.glShadow : null, style]}>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, radius, { overflow: 'hidden' }]}>
         {blur ? <Blur px={28} r={r} /> : null}
-        {bg ?? <LinearGradient colors={['rgba(255,255,255,.085)', 'rgba(255,255,255,.028)']} style={StyleSheet.absoluteFill} />}
+        {bg ?? <LinearGradient colors={blur ? ['rgba(255,255,255,.085)', 'rgba(255,255,255,.028)'] : ['rgba(255,255,255,.13)', 'rgba(255,255,255,.055)']} style={StyleSheet.absoluteFill} />}
         <View style={{ position: 'absolute', top: 0, left: 14, right: 14, height: 1, backgroundColor: 'rgba(255,255,255,.07)' }} />
       </View>
       <Edge r={r} />
@@ -903,11 +907,13 @@ export function Skel({ w, h, r = 12, style }: { w: number | `${number}%`; h: num
 /** Мягкое «дыхание» (точки, кольца): opacity .75 ↔ 1, как @keyframes breathe. */
 export function Breathe({ children, ms = 2600, style }: { children: ReactNode; ms?: number; style?: StyleProp<ViewStyle> }) {
   const v = useRef(new Animated.Value(0.75)).current;
+  const active = useActive();
   useEffect(() => {
+    if (!active) return;
     const a = Animated.loop(Animated.sequence([Animated.timing(v, { toValue: 1, duration: ms / 2, useNativeDriver: NATIVE }), Animated.timing(v, { toValue: 0.75, duration: ms / 2, useNativeDriver: NATIVE })]));
     a.start();
     return () => a.stop();
-  }, [v, ms]);
+  }, [v, ms, active]);
   return <Animated.View style={[style, { opacity: v }]}>{children}</Animated.View>;
 }
 
@@ -960,14 +966,62 @@ export function Flow({ children, step = 190, base = 160, style }: { children: Re
  * так что введённый текст и раскрытые блоки сохраняются. Ключ элемента сохраняется: строки, пришедшие после
  * скелета, появляются своим подъёмом, а не «выскакивают» в уже показанное место.
  */
+/**
+ * Появление белых блоков (карточки, плитки, виджет на светлом фоне): каждый всплывает снизу пружиной — чуть
+ * растёт из 96 %, проявляется и мягко садится, один за другим. Тёмные шапки разделов этим не анимируются: они
+ * стоят на месте, а белое «наплывает» на них. При возвращении в раздел — заново (не после чата или листа поверх).
+ */
+export function Appear({ children, base = 60, step = 85, dy = 26, from = 0.96, style }: { children: ReactNode; base?: number; step?: number; dy?: number; from?: number; style?: StyleProp<ViewStyle> }) {
+  const items = Children.toArray(children);
+  const [run, setRun] = useState(0);
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focused.current && !justClosedOverlay()) setRun((n) => n + 1);
+      focused.current = true;
+    }, []),
+  );
+  return (
+    <View style={style}>
+      {items.map((c, i) => (
+        <AppearItem key={isValidElement(c) && c.key != null ? String(c.key) : i} delay={base + Math.min(i, 8) * step} dy={dy} from={from} run={run}>
+          {c}
+        </AppearItem>
+      ))}
+    </View>
+  );
+}
+
+function AppearItem({ children, delay, dy, from, run }: { children: ReactNode; delay: number; dy: number; from: number; run: number }) {
+  const v = useRef(new Animated.Value(0)).current;
+  useEffect(() => {
+    v.setValue(0);
+    const a = Animated.sequence([Animated.delay(delay), Animated.spring(v, { toValue: 1, damping: 19, stiffness: 120, mass: 1, useNativeDriver: NATIVE })]);
+    a.start();
+    return () => a.stop();
+    // задержка — только при появлении: смена позиции в списке не перезапускает
+  }, [run, v]);
+  return (
+    <Animated.View
+      style={{
+        opacity: v.interpolate({ inputRange: [0, 0.45, 1], outputRange: [0, 0.9, 1], extrapolate: 'clamp' }),
+        transform: [{ translateY: v.interpolate({ inputRange: [0, 1], outputRange: [dy, 0] }) }, { scale: v.interpolate({ inputRange: [0, 1], outputRange: [from, 1] }) }],
+      }}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 export function Stagger({ children, base = 0, step = 70, soft = true, style }: { children: ReactNode; base?: number; step?: number; soft?: boolean; style?: StyleProp<ViewStyle> }) {
   const items = Children.toArray(children);
   const [run, setRun] = useState(0);
   const focused = useRef(false);
   useFocusEffect(
     useCallback(() => {
-      // первый показ уже анимируется при появлении; заново — только при возвращении
-      if (focused.current) setRun((n) => n + 1);
+      // первый показ уже анимируется при появлении; заново — только при возвращении в раздел,
+      // но не после чата или листа поверх него (раздел никуда не уходил — повтор выглядит как перезагрузка)
+      if (focused.current && !justClosedOverlay()) setRun((n) => n + 1);
       focused.current = true;
     }, []),
   );

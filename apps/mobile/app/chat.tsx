@@ -8,12 +8,15 @@
  * строками-карточками с текущим состоянием (черновик → подписан, путь платежа → статус банка); подсказки
  * следующего шага — только под последним ответом, «Почему?» последней. Тексты помощника — как прислал шлюз (TXT-*).
  */
-import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import { Animated, Easing, PanResponder, Platform, ScrollView, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
+import { router, useLocalSearchParams } from 'expo-router';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { Animated, Easing, Keyboard, PanResponder, Platform, ScrollView, View } from 'react-native';
 import { TXT, formatAccountTail, formatCountdown, formatMoney, paginate, plural, segmentsToText, type Block, type BlockOf, type CheckItem, type Chip, type ConfirmationCard, type TextLine } from '@app/shared';
 import { briefTurn, clientChip, fresh, isWhy } from '../src/dk/assistant';
 import { Expand, MoreToggle, SlideDown, useReducedMotion } from '../src/dk/motion';
+import { clearLaunch, noteOverlayClosed, peekLaunch, type LaunchOrigin, type Rect } from '../src/dk/launch';
+import { Morph, resetMorph, useMorph } from '../src/dk/morph';
 import { Bubble, C, Chips, Composer, Flow, Gl, Ico, P, Pill, Rise, Screen, Tap, Tx, useFrame } from '../src/dk/kit';
 import { api } from '../src/net/gateway';
 import { allBlocks, allChips, type Turn } from '../src/state/chat';
@@ -26,6 +29,26 @@ import { DocPage } from '../src/dk/docpage';
 import { sharePdf } from '../src/dk/docpdf';
 
 const NATIVE = Platform.OS !== 'web';
+
+/**
+ * Высота открытой клавиатуры. Поле ввода поднимается над ней сдвигом (Composer), а лента под полем
+ * не укорачивается — поэтому снизу ленты добавляем столько же места, и последние строки (подсказки,
+ * ответ) остаются над полем, а не под ним.
+ */
+function useKeyboardHeight(): number {
+  const [h, setH] = useState(0);
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const ios = Platform.OS === 'ios';
+    const a = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', (e) => setH(e.endCoordinates.height));
+    const b = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setH(0));
+    return () => {
+      a.remove();
+      b.remove();
+    };
+  }, []);
+  return h;
+}
 
 /** Тикает раз в секунду, пока нужен обратный отсчёт. */
 function useNow(active: boolean): number {
@@ -61,11 +84,48 @@ export default function ChatScreen() {
   const [suggest, setSuggest] = useState<Suggest[]>(() => (session ? (suggestCache.get(session.sessionId) ?? []) : []));
   const drag = useRef(new Animated.Value(0)).current;
   const { dy, bottom } = useFrame();
-  // мягкий въезд экрана (и в вебе, где у стека нет своей анимации)
-  const enter = useRef(new Animated.Value(0)).current;
+  const kbH = useKeyboardHeight();
+  // на столько же Composer поднимается над клавиатурой (src/dk/kit.tsx, useKeyboardLift)
+  const kbPad = Math.max(0, kbH - (bottom - 8));
+  // открыли из шарика Фина на виджете — чат раскрывается из него кругом (src/dk/launch.ts), иначе мягко въезжает снизу
+  const { from: openedFrom } = useLocalSearchParams<{ from?: string }>();
+  const [origin] = useState(() => (openedFrom === 'fin' ? peekLaunch() : null));
+  useEffect(() => clearLaunch(), []);
+  const reduce = useReducedMotion();
+  const enter = useRef(new Animated.Value(origin ? 1 : 0)).current;
   useEffect(() => {
-    Animated.spring(enter, { toValue: 1, damping: 22, stiffness: 170, mass: 1, useNativeDriver: NATIVE }).start();
-  }, [enter]);
+    if (!origin) Animated.spring(enter, { toValue: 1, damping: 22, stiffness: 170, mass: 1, useNativeDriver: NATIVE }).start();
+  }, [enter, origin]);
+  // из виджета: чат вырастает из плашки, Фин перелетает к приветствию (src/dk/morph.tsx)
+  const root = useRef<ComponentRef<typeof View>>(null);
+  const finRef = useRef<ComponentRef<typeof View>>(null);
+  const [box, setBox] = useState<Rect | null>(null);
+  const [fin, setFin] = useState<Rect | null>(null);
+  const [finTimeout, setFinTimeout] = useState(false);
+  const [flying, setFlying] = useState(!!origin);
+  const morph = useMorph();
+  // раскрытие общее на приложение: каждый чат начинает с нуля и, уходя, возвращает банк на место
+  useState(() => morph.reset());
+  useEffect(() => () => resetMorph(), []);
+  const started = useRef(false);
+  useEffect(() => {
+    if (!origin) return;
+    const t = setTimeout(() => setFinTimeout(true), 120); // приветствие не замерилось — шарик просто растает
+    return () => clearTimeout(t);
+  }, [origin]);
+  // приветствие (куда садится шарик) есть только в пустой ленте; есть ли оно — знаем с первого кадра
+  const expectFin = useRef<boolean | null>(null);
+  useEffect(() => {
+    if (!origin || !box || (!fin && expectFin.current !== false && !finTimeout) || started.current) return;
+    started.current = true;
+    if (reduce) {
+      morph.jump(1);
+      setFlying(false);
+      return;
+    }
+    if (NATIVE) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+    morph.open(() => setFlying(false));
+  }, [origin, box, fin, finTimeout, reduce, morph]);
 
   useEffect(() => {
     if (session)
@@ -87,15 +147,35 @@ export default function ChatScreen() {
     };
   }, [chat.turns.length]);
 
-  const close = () => (router.canGoBack() ? router.back() : router.replace('/bank'));
+  const close = () => {
+    noteOverlayClosed(); // раздел под чатом не проигрывает появление заново
+    if (router.canGoBack()) router.back();
+    else router.replace('/bank');
+  };
+  // «×»: чат, открытый из виджета, собирается обратно в него
+  const closing = useRef(false);
+  const closeToOrigin = () => {
+    if (!origin || reduce || !box) return close();
+    if (closing.current) return;
+    closing.current = true;
+    setFlying(true);
+    if (NATIVE) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Soft).catch(() => undefined);
+    morph.close(close);
+  };
+  const closeRef = useRef(closeToOrigin);
+  closeRef.current = closeToOrigin;
+  // смахивание вниз: открытый из виджета чат тянется за пальцем и, отпущенный, собирается обратно в виджет
   const pan = useRef(
     PanResponder.create({
       onMoveShouldSetPanResponder: (_e, g) => g.dy > 8 && Math.abs(g.dy) > Math.abs(g.dx),
-      onPanResponderMove: (_e, g) => drag.setValue(Math.max(0, g.dy)),
+      onPanResponderMove: (_e, g) => (origin ? morph.drag(g.dy * 0.85) : drag.setValue(Math.max(0, g.dy))),
       onPanResponderRelease: (_e, g) => {
-        if (g.dy > 120 || g.vy > 0.9) Animated.timing(drag, { toValue: 900, duration: 220, useNativeDriver: NATIVE }).start(close);
+        const away = g.dy > 120 || g.vy > 0.9;
+        if (origin) return away ? closeRef.current() : morph.settle();
+        if (away) Animated.timing(drag, { toValue: 900, duration: 220, useNativeDriver: NATIVE }).start(close);
         else Animated.spring(drag, { toValue: 0, damping: 20, stiffness: 240, useNativeDriver: NATIVE }).start();
       },
+      onPanResponderTerminate: () => (origin ? morph.settle() : Animated.spring(drag, { toValue: 0, damping: 20, stiffness: 240, useNativeDriver: NATIVE }).start()),
     }),
   ).current;
 
@@ -115,40 +195,53 @@ export default function ChatScreen() {
   const hidden = from;
   const waiting = !!thread && after === null && !turns.length;
   const last = turns[turns.length - 1];
+  if (expectFin.current === null) expectFin.current = waiting || !turns.length;
   const model = chat.health?.llm === 'ok';
   const known = !!chat.health; // пока стенд не прислал состояние — режим не показываем
   const offline = useLate(!connected, 2500);
   const openCard = Object.values(chat.cards)
     .filter((c) => c.state === 'open' && Date.parse(c.expiresAt) > Date.now())
     .sort((a, b) => Date.parse(b.expiresAt) - Date.parse(a.expiresAt))[0];
-  const headMood: FinMood = offline || (known && !model) ? 'calm' : last ? turnMood(last, chat) : 'idle';
-  const now = useNow(!!openCard || Object.values(chat.cards).some((c) => c.state === 'open'));
-  const onChip = (c: Chip, t: Turn) => (isWhy(c) ? router.push({ pathname: '/passport/[turnId]', params: { turnId: t.turnId } }) : clientChip(c, t) ? undefined : void send(c.label, { source: 'chip', payload: c.payload }));
+  // экран целиком не тикает раз в секунду (иначе вся лента перерисовывалась каждую секунду, пока открыт черновик —
+  // отсюда подтормаживания): отсчёт тикает сам в своих маленьких частях, а экран обновляется, когда срок черновика вышел
+  const [, expired] = useState(0);
+  const nextExpiry = Math.min(...Object.values(chat.cards).filter((c) => c.state === 'open').map((c) => Date.parse(c.expiresAt)).filter((t) => t > Date.now()), Infinity);
+  useEffect(() => {
+    if (!Number.isFinite(nextExpiry)) return;
+    const t = setTimeout(() => expired((n) => n + 1), Math.min(2147483000, nextExpiry - Date.now() + 50));
+    return () => clearTimeout(t);
+  }, [nextExpiry]);
+  const onChipNow = (c: Chip, t: Turn) => (isWhy(c) ? router.push({ pathname: '/passport/[turnId]', params: { turnId: t.turnId } }) : clientChip(c, t) ? undefined : void send(c.label, { source: 'chip', payload: c.payload }));
+  // стабильная ссылка для ходов: ход перерисовывается, только когда меняется он сам
+  const chipRef = useRef(onChipNow);
+  chipRef.current = onChipNow;
+  const onChip = useCallback((c: Chip, t: Turn) => chipRef.current(c, t), []);
   if (!session) return null;
   const [modelTitle, modelText] = TXT['TXT-MODEL-DOWN'].split(': ');
   const suggestions = suggest.filter((s) => s.payload).map((s) => ({ label: s.label, onPress: () => void send(s.label, { source: 'chip', payload: s.payload! }) }));
 
+  // место Фина над приветствием — туда прилетает шарик с виджета
+  const onFin = origin ? () => !fin && finRef.current?.measureInWindow((x, y, w, h) => w > 0 && setFin({ x, y, w, h })) : undefined;
+  const body = origin ? null : { opacity: enter, transform: [{ translateY: Animated.add(drag, enter.interpolate({ inputRange: [0, 1], outputRange: [48, 0] })) }] };
+
   return (
-    // отдельный экран чата на весь экран (O-4): выезжает снизу, закрывается «×» или смахиванием вниз
-    <View style={{ flex: 1 }}>
-      <Animated.View style={{ flex: 1, opacity: enter, transform: [{ translateY: Animated.add(drag, enter.interpolate({ inputRange: [0, 1], outputRange: [48, 0] })) }] }}>
+    // отдельный экран чата на весь экран (O-4): раскрывается из шарика Фина (или выезжает снизу), закрывается «×» или смахиванием вниз
+    <View ref={root} style={{ flex: 1 }} onLayout={() => origin && !box && root.current?.measureInWindow((x, y, w, h) => setBox({ x, y, w, h }))}>
+      <Shell origin={origin} box={box} fin={fin} flying={flying}>
+      <Animated.View style={[{ flex: 1 }, body]}>
         <Screen>
           <View style={{ flex: 1, paddingTop: 44 + dy, paddingHorizontal: 20, paddingBottom: bottom }}>
           {/* шапка листа: за неё лист тянется вниз */}
           <View {...pan.panHandlers} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <PopIn>
-              <Fin size={36} mood={headMood} />
-            </PopIn>
-            <Tx size={22} w={500} ls={-0.025}>
-              Фин
+            {/* сам Фин — над приветствием и у ответов; в шапке только подпись */}
+            <Tx size={20} w={500} ls={-0.02} lines={1}>
+              Фин{' '}
+              <Tx size={20} c={C.sec} ls={-0.02}>
+                помощник
+              </Tx>
             </Tx>
-            {known ? (
-              <Pill dot={model ? C.mint : C.ter} h={30}>
-                {model ? 'Модель' : 'Упрощённый режим'}
-              </Pill>
-            ) : null}
             <View style={{ flex: 1 }} />
-            <Tap onPress={close} label="Закрыть" scale={0.9}>
+            <Tap onPress={closeToOrigin} label="Закрыть" scale={0.9}>
               <Gl r={20} style={{ width: 40, height: 40, alignItems: 'center', justifyContent: 'center' }}>
                 <Ico d={P.close} size={18} sw={2} />
               </Gl>
@@ -169,7 +262,7 @@ export default function ChatScreen() {
           {/* плашка «ждёт подписи» выезжает сверху и раздвигает место под себя; подписали — уезжает обратно */}
           <SlideDown show={!!openCard} height={68}>
           {openCard ? (
-            <Tap onPress={() => router.push({ pathname: '/review/[cardId]', params: { cardId: openCard.cardId } })} label={`Черновик ${openCard.payee.name}, ${formatMoney(openCard.amountKopecks)}, ждёт подписи, осталось ${formatCountdown(Date.parse(openCard.expiresAt) - now)}`} scale={0.98}>
+            <Tap onPress={() => router.push({ pathname: '/review/[cardId]', params: { cardId: openCard.cardId } })} label={`Черновик ${openCard.payee.name}, ${formatMoney(openCard.amountKopecks)}, ждёт подписи, осталось ${formatCountdown(Date.parse(openCard.expiresAt) - Date.now())}`} scale={0.98}>
               <Gl r={18} style={{ marginTop: 12, height: 56, paddingLeft: 14, paddingRight: 12, flexDirection: 'row', alignItems: 'center', gap: 12 }}>
                 <View style={{ width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(87,230,196,.16)', alignItems: 'center', justifyContent: 'center' }}>
                   <Ico d={ICONS.doc} size={16} c={C.mint} sw={1.9} />
@@ -182,7 +275,7 @@ export default function ChatScreen() {
                     ждёт подписи
                   </Tx>
                 </View>
-                <Countdown ms={Date.parse(openCard.expiresAt) - now} total={openCard.ttlMs} />
+                <Countdown expiresAt={openCard.expiresAt} total={openCard.ttlMs} />
                 <Ico d={P.next} size={16} c={C.ter} sw={2} />
               </Gl>
             </Tap>
@@ -192,7 +285,7 @@ export default function ChatScreen() {
           <ScrollView
             ref={scroll as never}
             style={{ flex: 1, marginHorizontal: -20 }}
-            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 18 }}
+            contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 20, paddingBottom: 18 + kbPad }}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             onContentSizeChange={() => scroll.current?.scrollToEnd({ animated: true })}
@@ -208,12 +301,12 @@ export default function ChatScreen() {
               </Tap>
             ) : null}
             {waiting ? (
-              <Rise dy={10} ms={360}>
-                <Hello mood="think" />
+              <Rise dy={origin ? 0 : 10} ms={360}>
+                <Hello mood="think" finRef={finRef} hide={flying} onFin={onFin} />
               </Rise>
             ) : !turns.length ? (
-              <Rise dy={10} ms={420}>
-                <Hello mood={known && !model ? 'calm' : 'idle'} />
+              <Rise dy={origin ? 0 : 10} ms={420}>
+                <Hello mood={known && !model ? 'calm' : 'idle'} finRef={finRef} hide={flying} onFin={onFin} />
                 {known && !model ? (
                   <View>
                     <Tx size={26} w={500} ls={-0.03} lh={1.15}>
@@ -233,14 +326,25 @@ export default function ChatScreen() {
               </Rise>
             ) : null}
             {turns.map((t) => (
-              <TurnView key={t.turnId} turn={t} last={t === last} now={now} onChip={(c) => onChip(c, t)} />
+              <TurnView key={t.turnId} turn={t} last={t === last} onChip={onChip} />
             ))}
           </ScrollView>
           <Composer big={false} onSend={(t, source) => void send(t, { source })} busy={last?.status === 'running'} onAttach={() => toast()} />
           </View>
         </Screen>
       </Animated.View>
+      </Shell>
     </View>
+  );
+}
+
+/** Открыли из виджета — чат внутри рамки, которая вырастает из него (src/dk/morph.tsx); иначе как есть. */
+function Shell({ origin, box, fin, flying, children }: { origin: LaunchOrigin | null; box: Rect | null; fin: Rect | null; flying: boolean; children: ReactNode }) {
+  if (!origin) return <>{children}</>;
+  return (
+    <Morph origin={origin} box={box} fin={fin} flying={flying}>
+      {children}
+    </Morph>
   );
 }
 
@@ -259,7 +363,8 @@ function Pulse({ color = C.mint, size = 8 }: { color?: string; size?: number }) 
 }
 
 /** Обратный отсчёт карточки: «4:12» и полоса остатка времени (дублирует текст — tz/04, доступность). */
-function Countdown({ ms, total }: { ms: number; total: number }) {
+function Countdown({ expiresAt, total }: { expiresAt: string; total: number }) {
+  const ms = Date.parse(expiresAt) - useNow(true);
   const low = ms < 60000;
   const part = Math.max(0, Math.min(1, ms / (total || 300000)));
   return (
@@ -287,26 +392,11 @@ function turnMood(turn: Turn, chat: ChatState): FinMood {
   return 'idle';
 }
 
-/** Фин в шапке впрыгивает, когда лист выплыл: из точки с поворотом, лёгкий перелёт пружиной. */
-function PopIn({ children }: { children: ReactNode }) {
-  const v = useRef(new Animated.Value(0)).current;
-  useEffect(() => {
-    Animated.spring(v, { toValue: 1, delay: 260, damping: 9, stiffness: 180, mass: 0.7, useNativeDriver: NATIVE }).start();
-  }, [v]);
-  return (
-    <Animated.View
-      style={{
-        opacity: v.interpolate({ inputRange: [0, 0.4], outputRange: [0, 1], extrapolate: 'clamp' }),
-        transform: [{ scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.3, 1] }) }, { rotate: v.interpolate({ inputRange: [0, 1], outputRange: ['-35deg', '0deg'] }) }],
-      }}
-    >
-      {children}
-    </Animated.View>
-  );
-}
-
-/** Большой Фин над пустым чатом: покачивается; на касание радуется. */
-function Hello({ mood }: { mood: FinMood }) {
+/**
+ * Большой Фин над пустым чатом: покачивается; на касание радуется. Открыли из виджета — пока шарик летит
+ * сюда (hide), этот Фин скрыт и не качается, чтобы шарик сел точно на его место.
+ */
+function Hello({ mood, finRef, hide = false, onFin }: { mood: FinMood; finRef?: RefObject<ComponentRef<typeof View> | null>; hide?: boolean; onFin?: () => void }) {
   const [joy, setJoy] = useState(false);
   const t = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(t.current), []);
@@ -321,7 +411,10 @@ function Hello({ mood }: { mood: FinMood }) {
         label="Фин"
         scale={0.88}
       >
-        <Fin size={76} mood={joy ? 'happy' : mood} float glow />
+        <View ref={finRef} onLayout={onFin} style={{ opacity: hide ? 0 : 1 }}>
+          {/* платформа под Фином растекается, когда он сел на место, а не вспыхивает вместе с ним */}
+          <Fin size={76} mood={joy ? 'happy' : mood} float={!hide} glow={!hide} />
+        </View>
       </Tap>
     </View>
   );
@@ -341,7 +434,7 @@ function ChipsWrap({ items }: { items: Array<{ label: string; onPress: () => voi
       {items.map((c, i) => (
         <Rise key={c.label} delay={base + i * 110} dy={10} ms={820} soft>
           <Tap onPress={c.onPress} label={c.label} scale={0.95}>
-            <Gl r={19} shadow={false} style={{ height: 38, paddingHorizontal: 15, justifyContent: 'center' }}>
+            <Gl r={19} shadow={false} style={{ minHeight: 38, paddingHorizontal: 15, paddingVertical: 9, justifyContent: 'center' }}>
               <Tx size={14} w={500}>
                 {c.label}
               </Tx>
@@ -458,7 +551,7 @@ function Typed({ lines, ms, render }: { lines: TextLine[]; ms: number; render: (
     const tick = () => {
       const p = Math.min(1, Math.max(0, (Date.now() - t0) / ms));
       const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2; // мягко в обе стороны
-      setK(e * totalRef.current);
+      setK(Math.floor(e * totalRef.current)); // целые знаки: кадр без новой буквы не перерисовывает строки
       if (p < 1) raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -537,7 +630,8 @@ function Fold({ items, keep = 0, more }: { items: ReactElement[]; keep?: number;
 // ---------------------------------------------------------------------------
 // ход
 
-function TurnView({ turn, last, now, onChip }: { turn: Turn; last: boolean; now: number; onChip: (c: Chip) => void }) {
+const TurnView = memo(function TurnView({ turn, last, onChip: onChipT }: { turn: Turn; last: boolean; onChip: (c: Chip, t: Turn) => void }) {
+  const onChip = (c: Chip) => onChipT(c, turn);
   const { chat } = useSession();
   const blocks = allBlocks(turn);
   const chips = last && turn.status !== 'running' ? allChips(turn) : [];
@@ -558,7 +652,7 @@ function TurnView({ turn, last, now, onChip }: { turn: Turn; last: boolean; now:
         <Fin size={28} mood={last ? turnMood(turn, chat) : 'idle'} still={!last} />
         <View style={{ flex: 1, minWidth: 0, paddingTop: 3 }}>
           <Steps turn={turn} />
-          {running && !blocks.length ? null : <Answer turn={turn} blocks={blocks} lines={lines} head={head} typeMs={typeMs} now={now} />}
+          {running && !blocks.length ? null : <Answer turn={turn} blocks={blocks} lines={lines} head={head} typeMs={typeMs} />}
         </View>
       </View>
       {chips.length ? (
@@ -569,7 +663,7 @@ function TurnView({ turn, last, now, onChip }: { turn: Turn; last: boolean; now:
       ) : null}
     </Rise>
   );
-}
+});
 
 /** «Что я понял» под вопросом (tz/03, 7.9): намерение и параметры, кто разобрал и за сколько. */
 function Understood({ text }: { text: string }) {
@@ -621,7 +715,7 @@ function Steps({ turn }: { turn: Turn }) {
 }
 
 /** Ответ помощника: текст, блоки в карточках, действия. Повтор текста, который уже есть в проверках, не показываем. */
-function Answer({ turn, blocks, lines, head, typeMs, now }: { turn: Turn; blocks: Block[]; lines: TextLine[]; head: TextLine[]; typeMs: number; now: number }) {
+function Answer({ turn, blocks, lines, head, typeMs }: { turn: Turn; blocks: Block[]; lines: TextLine[]; head: TextLine[]; typeMs: number }) {
   const { chat } = useSession();
   const check = blocks.find((b): b is BlockOf<'checklist'> => b.type === 'checklist');
   const forecast = blocks.find((b): b is BlockOf<'forecast'> => b.type === 'forecast');
@@ -686,7 +780,7 @@ function Answer({ turn, blocks, lines, head, typeMs, now }: { turn: Turn; blocks
           />
         </Card>
       ) : null}
-      {card ? <DraftAction card={card} now={now} /> : null}
+      {card ? <DraftAction card={card} /> : null}
       {docB ? <DocCard turnId={turn.turnId} d={docB} /> : null}
       {recon?.paid ? (
         <Action
@@ -811,8 +905,8 @@ function Action({ icon, title, sub, subColor, right, onPress }: { icon: string[]
 }
 
 /** Черновик в ленте — с текущим состоянием карточки (а не вечным «черновик»). */
-function DraftAction({ card, now }: { card: ConfirmationCard; now: number }) {
-  const left = Date.parse(card.expiresAt) - now;
+function DraftAction({ card }: { card: ConfirmationCard }) {
+  const left = Date.parse(card.expiresAt) - useNow(card.state === 'open');
   const open = card.state === 'open' && left > 0;
   const [sub, color] =
     card.state === 'signed'
@@ -834,7 +928,7 @@ function DraftAction({ card, now }: { card: ConfirmationCard; now: number }) {
       title={`${shortPayee(card.payee.name)} · ${formatMoney(card.amountKopecks, { currency: false })}`}
       sub={sub}
       subColor={color}
-      right={open ? <Countdown ms={left} total={card.ttlMs} /> : undefined}
+      right={open ? <Countdown expiresAt={card.expiresAt} total={card.ttlMs} /> : undefined}
       onPress={() => router.push({ pathname: '/review/[cardId]', params: { cardId: card.cardId } })}
     />
   );

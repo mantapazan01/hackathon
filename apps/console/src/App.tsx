@@ -10,6 +10,7 @@ import { formatDate } from './lib/format';
 import { useAuditStream, useBankRequests, usePoll } from './lib/hooks';
 import type { Health } from './lib/types';
 import { StatusChip, ToastProvider } from './ui/ui';
+import { Live } from './live/Live';
 
 function useHash(): string {
   const [hash, setHash] = useState(() => window.location.hash);
@@ -103,7 +104,9 @@ function Console() {
       <header className="top">
         <div className="brand">
           <h1>Пульт жюри</h1>
-          <div className="marker">{marker}</div>
+          <div className="marker">
+            {marker} · <a href="#">← живая схема «Как думает Фин»</a>
+          </div>
           <StatusChips health={hData} gatewayOk={gatewayOk} />
         </div>
         <Qr url={faultsUrl(publicHost)} />
@@ -123,10 +126,12 @@ function Console() {
   );
 }
 
+/** Пульт жюри: по умолчанию — живая схема «Как думает Фин»; технический пульт — #panel, сбои с телефона — #faults. */
 export function App() {
-  return (
-    <ToastProvider>
-      <Console />
-    </ToastProvider>
-  );
+  const hash = useHash();
+  const technical = hash === '#panel' || hash === '#faults';
+  useEffect(() => {
+    if (!technical) document.title = 'Фин · как он работает';
+  }, [technical]);
+  return <ToastProvider>{technical ? <Console /> : <Live />}</ToastProvider>;
 }

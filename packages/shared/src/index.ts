@@ -12,3 +12,4 @@ export * from './nlu';
 export * from './texts';
 export * from './card';
 export * from './document';
+export * from './requisites';

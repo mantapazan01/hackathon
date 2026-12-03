@@ -157,7 +157,15 @@ export async function buildDocument(
     );
     if (p.ok) {
       if (!rulesKind) kind = p.plan.kind;
-      const allowed = p.plan.blocks.filter((b) => ALLOWED[kind].includes(b));
+      let allowed = p.plan.blocks.filter((b) => ALLOWED[kind].includes(b));
+      // разбивку по неделям модель ставит и там, где о неделях не просили: тогда разбивка — по получателям
+      if (allowed.includes("by_week") && !/недел/i.test(text) && kind !== "weekly") {
+        allowed = allowed.filter((b) => b !== "by_week");
+        if (ALLOWED[kind].includes("by_payee") && !allowed.includes("by_payee")) {
+          const at = allowed.indexOf("table");
+          allowed.splice(at < 0 ? allowed.length : at, 0, "by_payee");
+        }
+      }
       blocks =
         allowed.length || !DEFAULT_BLOCKS[kind].length
           ? allowed

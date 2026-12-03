@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
  * pnpm dev — mock-bank :4010, gateway :4020 (раздаёт пульт на /console), Metro (Expo, LAN).
+ *   --dev      Metro в режиме разработки (по умолчанию телефон получает рабочую сборку --no-dev --minify)
  *   --web      Metro в режиме веб-сборки (expo start --web) — для проектора и снимков
  *   --offline  Metro без интернета (демо на своём роутере): expo start --lan --offline
  *   --no-metro только банк и шлюз
@@ -87,11 +88,15 @@ async function openEnroll() {
     }
   }
 }
+// телефон получает рабочую сборку (без режима разработки, сжатый код): в режиме разработки JS в Expo Go
+// в разы медленнее — анимации и свайпы дёргаются, телефон греется. `--dev` — вернуть режим разработки
+// (быстрое обновление кода без перезагрузки).
+const PROD = args.has('--dev') ? [] : ['--no-dev', '--minify'];
 if (!args.has('--no-metro')) {
-  const expoArgs = args.has('--web') ? ['expo', 'start', '--web', '--port', '8081'] : ['expo', 'start', '--lan', ...(args.has('--offline') ? ['--offline'] : [])];
+  const expoArgs = args.has('--web') ? ['expo', 'start', '--web', '--port', '8081'] : ['expo', 'start', '--lan', ...PROD, ...(args.has('--offline') ? ['--offline'] : [])];
   if (args.has('--tunnel')) {
     // туннель Expo (ngrok): адрес exp.direct попадает в манифест; приложение по имени хоста понимает, что оно в туннеле
-    setTimeout(() => run('metro', 'npx', ['expo', 'start', '--tunnel'], resolve(ROOT, 'apps/mobile'), { EXPO_PUBLIC_GATEWAY_URL: '' }), 1200);
+    setTimeout(() => run('metro', 'npx', ['expo', 'start', '--tunnel', ...PROD], resolve(ROOT, 'apps/mobile'), { EXPO_PUBLIC_GATEWAY_URL: '' }), 1200);
     void waitTunnel();
   } else {
     setTimeout(() => run('metro', 'npx', expoArgs, resolve(ROOT, 'apps/mobile'), { EXPO_PUBLIC_GATEWAY_URL: args.has('--web') ? '' : gwUrl }), 1200);

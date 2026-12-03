@@ -170,6 +170,12 @@ export class AuditLog {
     return (this.db().prepare(sql).all(...args) as AuditRow[]).map(AuditLog.toEntry);
   }
 
+  /** Последние n записей по порядку (пульт жюри: живая схема начинает с последнего хода). */
+  tail(n: number): AuditEntry[] {
+    const rows = this.db().prepare('SELECT * FROM audit_log ORDER BY seq DESC LIMIT ?').all(Math.max(1, Math.min(n, 2000))) as AuditRow[];
+    return rows.reverse().map(AuditLog.toEntry);
+  }
+
   get(seq: number): AuditEntry | null {
     const r = this.db().prepare('SELECT * FROM audit_log WHERE seq = ?').get(seq) as AuditRow | undefined;
     return r ? AuditLog.toEntry(r) : null;

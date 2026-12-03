@@ -38,6 +38,8 @@ export interface SessionState {
   createdDocs: Array<{ docId: number; docNumber: string; draftId: string; payeeName: string; amountKopecks: number }>;
   /** Последняя сверка (Q-41): «Счёт был на …» следующим сообщением относится к ней. */
   lastReconcile?: { kind: string; number: string; asked: string } | null;
+  /** Последний поиск (FIND_OPS): «а в октябре?», «а Лотосу?» следующим сообщением — тот же поиск с другим условием (tz/03, 2.3). */
+  lastQuery?: import('@app/shared').NluResult | null;
 }
 
 export function newSessionState(clientId: string, calcDate: string): SessionState {

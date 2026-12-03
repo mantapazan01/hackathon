@@ -9,6 +9,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { segmentsToText, type Block, type BlockOf, type Chip } from '@app/shared';
 import { allBlocks, type ChatState, type Turn } from '../state/chat';
 import { useSession } from '../state/session';
+import { clearLaunch, peekLaunch } from './launch';
 
 export { segmentsToText };
 
@@ -41,7 +42,10 @@ function inStack(name: string): boolean {
  * подпись) — экраны над ним закрываются; иначе чат открывается листом поверх текущего экрана.
  */
 export function openChat() {
-  if (inStack('chat')) router.dismissTo('/chat');
+  if (inStack('chat')) {
+    clearLaunch();
+    router.dismissTo('/chat');
+  } else if (peekLaunch()) router.push({ pathname: '/chat', params: { from: 'fin' } });
   else router.push('/chat');
 }
 export const backToChat = openChat;

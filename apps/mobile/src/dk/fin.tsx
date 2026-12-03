@@ -8,7 +8,8 @@
  *  happy — дуги ^ ^ (платёж принят банком, всё в порядке);
  *  think — глаза разной высоты ▮ ▯ и взгляд в сторону (разбираю фразу, проверяю).
  */
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { useActive } from './active';
 import { Animated, Easing, Platform, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle, Defs, Ellipse, Path, RadialGradient, Stop } from 'react-native-svg';
 
@@ -45,7 +46,7 @@ export function Fin({
   mood?: FinMood;
   /** Лёгкое покачивание вверх-вниз (плавающая кнопка, пустой чат). */
   float?: boolean;
-  /** Отражение-свечение под шаром. */
+  /** Отражение-свечение под шаром; включили — не вспыхивает, а мягко растекается из-под шара. */
   glow?: boolean;
   /** Без моргания (старые ответы в ленте — живой только последний). */
   still?: boolean;
@@ -65,6 +66,15 @@ export function Fin({
   const blink = useRef(new Animated.Value(1)).current;
   const look = useRef(new Animated.Value(0)).current;
   const bob = useRef(new Animated.Value(0)).current;
+  // платформа-свечение: проявляется и расширяется из-под шара, когда glow включили (и при появлении)
+  const glowIn = useRef(new Animated.Value(0)).current;
+  const [hasGlow, setHasGlow] = useState(glow);
+  if (glow && !hasGlow) setHasGlow(true);
+  useEffect(() => {
+    const a = Animated.timing(glowIn, { toValue: glow ? 1 : 0, duration: glow ? 900 : 200, delay: glow ? 60 : 0, easing: Easing.bezier(0.22, 1, 0.36, 1), useNativeDriver: NATIVE });
+    a.start();
+    return () => a.stop();
+  }, [glow, glowIn]);
 
   // смена настроения — перетекание формы глаз
   useEffect(() => {
@@ -81,9 +91,11 @@ export function Fin({
     Animated.parallel(anims).start();
   }, [mood, eh, eyes, happyOp]);
 
+  // экран не виден (под чатом, соседняя страница, свёрнуто) — Фин не моргает и не качается
+  const active = useActive();
   // моргание раз в 2,5–5 с (в «спокойном» и «довольном» глаза и так узкие — не моргаем)
   useEffect(() => {
-    if (still || mood === 'calm' || mood === 'happy') return;
+    if (!active || still || mood === 'calm' || mood === 'happy') return;
     let alive = true;
     let t: ReturnType<typeof setTimeout>;
     const loop = () => {
@@ -105,11 +117,11 @@ export function Fin({
       alive = false;
       clearTimeout(t);
     };
-  }, [mood, blink, still]);
+  }, [mood, blink, still, active]);
 
   // «думает» — взгляд влево-вправо
   useEffect(() => {
-    if (mood !== 'think') {
+    if (mood !== 'think' || !active) {
       Animated.spring(look, { toValue: 0, damping: 16, stiffness: 200, useNativeDriver: NATIVE }).start();
       return;
     }
@@ -123,11 +135,11 @@ export function Fin({
     );
     a.start();
     return () => a.stop();
-  }, [mood, look]);
+  }, [mood, look, active]);
 
   // покачивание
   useEffect(() => {
-    if (!float) return;
+    if (!float || !active) return;
     const a = Animated.loop(
       Animated.sequence([
         Animated.timing(bob, { toValue: 1, duration: 1600, easing: Easing.inOut(Easing.sin), useNativeDriver: NATIVE }),
@@ -136,7 +148,7 @@ export function Fin({
     );
     a.start();
     return () => a.stop();
-  }, [float, bob]);
+  }, [float, bob, active]);
 
   const lift = bob.interpolate({ inputRange: [0, 1], outputRange: [0, -size * 0.06] });
   const shadowScale = bob.interpolate({ inputRange: [0, 1], outputRange: [1, 0.86] });
@@ -147,7 +159,7 @@ export function Fin({
 
   return (
     <View style={[{ width: size, height: size }, style]} pointerEvents="none" accessible={false}>
-      {glow ? (
+      {hasGlow ? (
         <Animated.View
           style={{
             position: 'absolute',
@@ -157,7 +169,8 @@ export function Fin({
             height: size * 0.16,
             borderRadius: size,
             backgroundColor: 'rgba(47,211,176,.22)',
-            transform: [{ scaleX: shadowScale }],
+            opacity: glowIn,
+            transform: [{ scaleX: Animated.multiply(shadowScale, glowIn.interpolate({ inputRange: [0, 1], outputRange: [0.35, 1] })) }],
           }}
         />
       ) : null}

@@ -28,17 +28,18 @@ function Dash({ on, warn, reduce }: { on: boolean; warn: boolean; reduce: boolea
     }
     if (!on) return v.setValue(0);
     if (reduce) return v.setValue(1);
-    Animated.timing(v, { toValue: 1, duration: 260, easing: SOFT, useNativeDriver: false }).start();
+    Animated.timing(v, { toValue: 1, duration: 260, easing: SOFT, useNativeDriver: NATIVE }).start();
     if (warn)
       Animated.sequence([
-        Animated.timing(pop, { toValue: 1, duration: 200, easing: SOFT, useNativeDriver: false }),
-        Animated.timing(pop, { toValue: 0, duration: 520, easing: SILK, useNativeDriver: false }),
+        Animated.timing(pop, { toValue: 1, duration: 200, easing: SOFT, useNativeDriver: NATIVE }),
+        Animated.timing(pop, { toValue: 0, duration: 520, easing: SILK, useNativeDriver: NATIVE }),
       ]).start();
   }, [on, warn, v, pop, reduce]);
   const color = warn ? C.amber : C.text;
   return (
     <Animated.View style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,.16)', transform: [{ scaleY: pop.interpolate({ inputRange: [0, 1], outputRange: [1, 2.1] }) }] }}>
-      <Animated.View style={{ height: 4, borderRadius: 2, backgroundColor: color, width: v.interpolate({ inputRange: [0, 1], outputRange: ['0%', '100%'] }) }} />
+      {/* заполнение — растяжение от левого края на нативном драйвере (ширина в % гоняла бы раскладку каждый кадр) */}
+      <Animated.View style={{ height: 4, width: '100%', borderRadius: 2, backgroundColor: color, transformOrigin: 'left center', transform: [{ scaleX: v }] }} />
       {warn ? (
         <Animated.View
           pointerEvents="none"
@@ -86,10 +87,10 @@ export function ScanBar({ items, count, done }: { items: ScanItem[]; count: numb
   const total = items.length || 1;
   const lastWarn = useRef(-1);
   useEffect(() => {
-    Animated.timing(head, { toValue: (Math.min(count, total) / total) * w, duration: 240, easing: SOFT, useNativeDriver: false }).start();
+    Animated.timing(head, { toValue: (Math.min(count, total) / total) * w, duration: 240, easing: SOFT, useNativeDriver: NATIVE }).start();
   }, [count, total, w, head]);
   useEffect(() => {
-    Animated.timing(glow, { toValue: done ? 0 : 1, duration: done ? 600 : 300, easing: SILK, useNativeDriver: false }).start();
+    Animated.timing(glow, { toValue: done ? 0 : 1, duration: done ? 600 : 300, easing: SILK, useNativeDriver: NATIVE }).start();
   }, [done, glow]);
   // отклик на найденное замечание
   useEffect(() => {

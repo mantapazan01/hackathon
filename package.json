@@ -22,7 +22,8 @@
     "gen:dev": "tsx tools/gen-dev-data/gen.ts",
     "demo:reset": "node tools/demo/reset.mjs",
     "demo:check": "node tools/demo/check.mjs",
-    "bench:m1": "tsx tools/bench/m1.ts"
+    "bench:m1": "tsx tools/bench/m1.ts",
+    "bench:nlu": "node tools/bench/nlu.mjs"
   },
   "devDependencies": {
     "@app/shared": "workspace:*",

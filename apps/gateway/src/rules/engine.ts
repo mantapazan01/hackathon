@@ -182,7 +182,32 @@ export function evaluateRules(p: PaymentProject, ctx: RuleContext): RuleOutcome 
   const lastPrev = prevToPayee[0];
   const dirAcc = inDir[0]?.account ? normalizeIban(inDir[0].account) : null;
   const histAcc = lastPrev ? normalizeIban(lastPrev.payeeAccount) : null;
-  if (dirAcc && histAcc && dirAcc !== histAcc) {
+  if (p.payeeSource.kind === 'user') {
+    // реквизиты из сообщения (T-4): сверяется сам вставленный счёт — со справочником по УНП, с последним платежом,
+    // обратным поиском владельца счёта и названием по УНП
+    const userAcc = normalizeIban(p.payee.account);
+    const userF = F.user('user', 'account', userAcc, formatIbanGrouped(userAcc), 'счёт из вашего сообщения');
+    const segs: Seg[] = [];
+    if (dirAcc && dirAcc !== userAcc) {
+      const dirF = F.api(ctx.directoryFact ? callOf(ctx.directoryFact) : fakeCall(), `$[?(@.unp=='${p.payee.unp}')].account`, 'account', dirAcc, formatIbanGrouped(dirAcc), 'счёт в справочнике');
+      segs.push(...fillSegments(RULE_TEXT['R-B3-user'], { iban_user: ref(userF), iban_dir: ref(dirF) }));
+    } else if (!dirAcc && histAcc && histAcc !== userAcc) {
+      const histF = F.api(ctx.historyFact ? callOf(ctx.historyFact) : fakeCall(), `$[?(@.id==${lastPrev.id})].COMMON_COLUMNS_CONTRAGENT_ACCOUNT`, 'account', histAcc, formatIbanGrouped(histAcc), 'счёт в последнем платеже');
+      const dateF = F.api(ctx.historyFact ? callOf(ctx.historyFact) : fakeCall(), `$[?(@.id==${lastPrev.id})].COMMON_COLUMNS_DOC_DATE`, 'date', lastPrev.date, formatDate(lastPrev.date), 'дата последнего платежа');
+      segs.push(...fillSegments(RULE_TEXT['R-B3-user-hist'], { iban_user: ref(userF), date: ref(dateF), iban_hist: ref(histF) }));
+    }
+    const ownerDir = ctx.directory.find((c) => normalizeIban(c.account) === userAcc && c.unp !== p.payee.unp);
+    const ownerDoc = ownerDir ? null : ctx.history.find((d) => normalizeIban(d.payeeAccount) === userAcc && d.payeeUnp !== p.payee.unp);
+    const ownerName = ownerDir?.name ?? ownerDoc?.payeeName;
+    if (ownerName) segs.push(...(segs.length ? [{ text: ' ' }] : []), ...fillSegments(RULE_TEXT['R-B3-user-owner'], { other_cp_name: ownerName }));
+    const normName = (s: string) => s.toLowerCase().replace(/ё/g, 'е').replace(/[«»"„“”]/g, '').replace(/\s+/g, ' ').trim();
+    if (inDir.length && p.payee.name && normName(inDir[0].name) !== normName(p.payee.name)) {
+      segs.push(...(segs.length ? [{ text: ' ' }] : []), ...fillSegments(RULE_TEXT['R-B3-user-name'], { unp: p.payee.unp, dir_name: inDir[0].name, user_name: p.payee.name }));
+    }
+    if (segs.length) items.push(item('R-B3', 'business', 'warn', segs, 'ваше сообщение, справочник (обратный поиск счёта), история'));
+    else if (!dirAcc && !histAcc) items.push(item('R-B3', 'business', 'info', RULE_OK_TEXT['R-B3-nothing'], 'ваше сообщение, справочник, история'));
+    else items.push(item('R-B3', 'business', 'ok', RULE_OK_TEXT['R-B3'], 'ваше сообщение, справочник, история'));
+  } else if (dirAcc && histAcc && dirAcc !== histAcc) {
     const dirF = F.api(ctx.directoryFact ? callOf(ctx.directoryFact) : fakeCall(), `$[?(@.unp=='${p.payee.unp}')].account`, 'account', dirAcc, formatIbanGrouped(dirAcc), 'счёт в справочнике');
     const histF = F.api(ctx.historyFact ? callOf(ctx.historyFact) : fakeCall(), `$[?(@.id==${lastPrev.id})].COMMON_COLUMNS_CONTRAGENT_ACCOUNT`, 'account', histAcc, formatIbanGrouped(histAcc), 'счёт в последнем платеже');
     const dateF = F.api(ctx.historyFact ? callOf(ctx.historyFact) : fakeCall(), `$[?(@.id==${lastPrev.id})].COMMON_COLUMNS_DOC_DATE`, 'date', lastPrev.date, formatDate(lastPrev.date), 'дата последнего платежа');

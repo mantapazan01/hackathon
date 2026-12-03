@@ -33,6 +33,28 @@ export async function createGateway(cfg: GatewayConfig): Promise<GatewayApp> {
   });
 
   const err = (reply: FastifyReply, status: number, code: string, message: string) => reply.code(status).send({ error: { code, message } });
+
+  // Пропуск в банк (JWT стенда) живёт 12 часов, а сессия — пока её не закрыли: без обновления через полдня
+  // главная пустеет («Банк сейчас не отвечает»). Перед запросом сессии пропуск, которому осталось меньше
+  // получаса, меняется на новый — тем же способом, каким выдан при входе.
+  const tokenLeftMs = (token: string) => {
+    try {
+      const p = JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString('utf8')) as { exp?: number };
+      return typeof p.exp === 'number' ? p.exp * 1000 - Date.now() : Infinity;
+    } catch {
+      return Infinity;
+    }
+  };
+  const freshen = async (s: { id: string; clientId: string; token: string }) => {
+    if (tokenLeftMs(s.token) > 30 * 60 * 1000) return;
+    const token = await demoToken(cfg.bankUrl, s.clientId).catch(() => null);
+    if (token) gw.setToken(s.id, token);
+  };
+  app.addHook('preHandler', async (req) => {
+    const sid = (req.params as { sid?: string } | undefined)?.sid;
+    const s = sid ? gw.getSession(sid) : null;
+    if (s) await freshen(s);
+  });
   const sessionOf = (req: FastifyRequest<{ Params: { sid: string } }>, reply: FastifyReply): SessionRow | null => {
     const s = gw.getSession(req.params.sid);
     if (!s) {
@@ -81,6 +103,7 @@ export async function createGateway(cfg: GatewayConfig): Promise<GatewayApp> {
     const existing = gw.activeSessionFor(clientId);
     if (existing) {
       gw.clientNames.set(clientId, { name: c.name, typeShort: c.typeShort });
+      await freshen(existing);
       return { sessionId: existing.id, calcDate: cfg.calcDate, client: { id: clientId, name: c.name, typeShort: c.typeShort }, bankDirectUrl: cfg.bankPublicUrl, joined: true };
     }
     const token = await demoToken(cfg.bankUrl, clientId);
@@ -144,6 +167,25 @@ export async function createGateway(cfg: GatewayConfig): Promise<GatewayApp> {
     }
   });
 
+  // только чтение: события всех сессий одним потоком (пульт жюри). Каждое событие несёт sessionId.
+  app.get('/v1/events/stream', async (_req, reply) => {
+    reply.hijack();
+    const res = reply.raw;
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'Access-Control-Allow-Origin': '*', 'X-Accel-Buffering': 'no' });
+    res.write('retry: 1500\n: connected\n\n');
+    const unsub = gw.bus.subscribeAll((sessionId, e) => res.write(`event: ${e.event}\ndata: ${JSON.stringify({ ...e.data, sessionId, eventId: e.id })}\n\n`));
+    const ping = setInterval(() => res.write(': ping\n\n'), 15000);
+    res.on('close', () => {
+      unsub();
+      clearInterval(ping);
+    });
+  });
+  // только чтение: недавние события сессии — пульт жюри показывает трассу последних ходов сразу при открытии
+  app.get<{ Params: { sid: string }; Querystring: { limit?: string } }>('/v1/sessions/:sid/events/recent', async (req, reply) => {
+    const s = sessionOf(req, reply);
+    if (!s) return reply;
+    return gw.bus.recent(s.id, Number(req.query.limit ?? 300) || 300);
+  });
   app.get<{ Params: { sid: string }; Querystring: { lastEventId?: string } }>('/v1/sessions/:sid/events', async (req, reply) => {
     const s = sessionOf(req, reply);
     if (!s) return reply;
@@ -224,6 +266,8 @@ export async function createGateway(cfg: GatewayConfig): Promise<GatewayApp> {
   app.get<{ Querystring: { sessionId?: string; turnId?: string; type?: string; afterSeq?: string; limit?: string } }>('/v1/audit', async (req) =>
     gw.audit.list({ sessionId: req.query.sessionId, turnId: req.query.turnId, type: req.query.type, afterSeq: Number(req.query.afterSeq ?? 0) || undefined, limit: Number(req.query.limit ?? 500) }),
   );
+  // только чтение: последние записи журнала — с них пульт жюри начинает живую схему
+  app.get<{ Querystring: { limit?: string } }>('/v1/audit/tail', async (req) => gw.audit.tail(Number(req.query.limit ?? 200) || 200));
   app.get('/v1/audit/verify', async () => gw.audit.verify());
   app.get<{ Params: { seq: string } }>('/v1/audit/consent/:seq', async (req, reply) => {
     const e = gw.audit.get(Number(req.params.seq));

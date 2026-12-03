@@ -5,7 +5,7 @@
  */
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ComponentRef, type ReactNode } from 'react';
 import { Animated, Easing, Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { formatDate } from '@app/shared';
 import { Blob, Blur, C, Caption, Grain, Ico, P, Ripple, Tap, Tx, WEB, useFrame } from './kit';
@@ -14,6 +14,10 @@ import { useSession } from '../state/session';
 import { useFreshChat } from './assistant';
 import { Fin } from './fin';
 import { PullSeam } from './pull';
+import { launchFrom } from './launch';
+import { useDock } from './finFlight';
+import { Aurora } from './aurora';
+import { useActive } from './active';
 
 const NATIVE = Platform.OS !== 'web';
 
@@ -33,11 +37,13 @@ export const L = {
 export const TEAL = ['#0E4C52', '#082B2F', '#051517'] as const;
 
 /** Бирюзовый градиент 165° с «кругами на воде» (шапка, кнопка помощника, ключ подписи). */
-export function TealFill({ cx = 0.78, cy = 0.3, radius }: { cx?: number; cy?: number; radius?: number | [number, number, number, number] }) {
+/** live — шапка «дышит»: плывущие пятна света и плавный перелив тона (src/dk/aurora.tsx). */
+export function TealFill({ cx = 0.78, cy = 0.3, radius, live }: { cx?: number; cy?: number; radius?: number | [number, number, number, number]; live?: boolean }) {
   const r: ViewStyle = radius === undefined ? {} : typeof radius === 'number' ? { borderRadius: radius } : { borderTopLeftRadius: radius[0], borderTopRightRadius: radius[1], borderBottomRightRadius: radius[2], borderBottomLeftRadius: radius[3] };
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, r, { overflow: 'hidden' }]}>
       <LinearGradient colors={[...TEAL]} locations={[0, 0.55, 1]} start={{ x: 0.37, y: 0 }} end={{ x: 0.63, y: 1 }} style={StyleSheet.absoluteFill} />
+      {live ? <Aurora /> : null}
       <Ripple cx={cx} cy={cy} ring="rgb(120,240,220)" ringA={0.045} glow={[['rgb(60,190,175)', 0.2], ['rgb(60,190,175)', 0]]} glowR={0.62} />
     </View>
   );
@@ -53,15 +59,16 @@ export function LightScreen({ children, hero, full }: { children?: ReactNode; he
   const day = session ? formatDate(session.calcDate) : undefined;
   return (
     <View style={{ flex: 1, backgroundColor: L.bg, overflow: 'hidden' }}>
-      <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+      {/* фон обрезан своим слоем: пятна за краем не расширяют экран (в вебе браузер иначе прокручивал экран вбок) */}
+      <View pointerEvents="none" style={[StyleSheet.absoluteFill, { overflow: 'hidden' }]}>
         <Blob left={-150} top={150} width={360} height={360} stops={[[0, '#B9F1E1', 1], [0.55, '#B9F1E1', 0.6], [1, '#B9F1E1', 0]]} />
         <Blob left={230} top={330} width={360} height={380} stops={[[0, '#F8C9DF', 1], [0.55, '#F8C9DF', 0.6], [1, '#F8C9DF', 0]]} />
         <Blob left={20} bottom={-150} width={380} height={340} stops={[[0, '#C9DBFF', 1], [0.55, '#C9DBFF', 0.6], [1, '#C9DBFF', 0]]} />
         <Blob left={190} top={-80} width={260} height={260} stops={[[0, '#D9F4FF', 1], [0.55, '#D9F4FF', 0.6], [1, '#D9F4FF', 0]]} />
-        {full ? <TealFill cx={0.8} cy={0.18} /> : null}
+        {full ? <TealFill cx={0.8} cy={0.18} live /> : null}
         {hero ? (
           <View style={[{ position: 'absolute', left: 0, right: 0, top: 0, height: hero + dy, borderBottomLeftRadius: 34, borderBottomRightRadius: 34 }, styles.heroShadow]}>
-            <TealFill radius={[0, 0, 34, 34]} />
+            <TealFill radius={[0, 0, 34, 34]} live />
             <LinearGradient colors={['rgba(120,240,220,0)', 'rgba(120,240,220,.55)', 'rgba(120,240,220,0)']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 }} />
           </View>
         ) : null}
@@ -80,7 +87,8 @@ export function TealHero({ children, style }: { children?: ReactNode; style?: St
     <View style={[{ paddingTop: 56 + dy, paddingHorizontal: 20, paddingBottom: 30, borderBottomLeftRadius: 34, borderBottomRightRadius: 34 }, styles.heroShadow, style]}>
       {/* продолжение вверх — часть шапки: без верхнего края нет стыка от тени при оттягивании */}
       <View pointerEvents="none" style={{ position: 'absolute', left: 0, right: 0, top: -800, height: 801, backgroundColor: TEAL[0] }} />
-      <TealFill radius={[0, 0, 34, 34]} />
+      {/* та же «живая» шапка, что на главной, в «Документах» и «Контрагентах»: сияние и перелив цвета */}
+      <TealFill radius={[0, 0, 34, 34]} live />
       <PullSeam tint={TEAL[0]} />
       <LinearGradient pointerEvents="none" colors={['rgba(120,240,220,0)', 'rgba(120,240,220,.55)', 'rgba(120,240,220,0)']} start={{ x: 0, y: 0.5 }} end={{ x: 1, y: 0.5 }} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 1 }} />
       {children}
@@ -93,8 +101,9 @@ export function Lc({ children, r = 26, style }: { children?: ReactNode; r?: numb
   return (
     <View style={[{ borderRadius: r }, styles.lcShadow, style]}>
       <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: r, overflow: 'hidden' }, WEB ? ({ zIndex: -1 } as ViewStyle) : null]}>
-        <Blur px={26} r={r} />
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: Platform.OS === 'web' ? 'rgba(255,255,255,.74)' : 'rgba(255,255,255,.82)' }]} />
+        {/* на телефоне размытие под почти непрозрачной белой заливкой не видно, а стоит дорого: без него */}
+        {WEB ? <Blur px={26} r={r} /> : null}
+        <View style={[StyleSheet.absoluteFill, { backgroundColor: WEB ? 'rgba(255,255,255,.74)' : 'rgba(255,255,255,.86)' }]} />
         <View style={[StyleSheet.absoluteFill, { borderRadius: r, borderWidth: 1, borderColor: 'rgba(255,255,255,.95)' }]} />
       </View>
       {children}
@@ -136,11 +145,13 @@ export function Tag({ text, kind = 'muted' }: { text: string; kind?: 'accent' | 
 /** Пульсирующее кольцо вокруг кнопки помощника (@keyframes halo: 1 → 1,75, .6 → 0, 2,8 с). */
 export function Halo({ size, color = C.mint }: { size: number; color?: string }) {
   const v = useRef(new Animated.Value(0)).current;
+  const active = useActive();
   useEffect(() => {
+    if (!active) return;
     const a = Animated.loop(Animated.sequence([Animated.delay(1200), Animated.timing(v, { toValue: 1, duration: 2800, easing: Easing.out(Easing.quad), useNativeDriver: NATIVE }), Animated.timing(v, { toValue: 0, duration: 0, useNativeDriver: NATIVE })]));
     a.start();
     return () => a.stop();
-  }, [v]);
+  }, [v, active]);
   return (
     <Animated.View
       pointerEvents="none"
@@ -166,16 +177,20 @@ export function AssistantFab() {
   const { chat } = useSession();
   const dot = Object.values(chat.cards).some((c) => c.state === 'open' && Date.parse(c.expiresAt) > Date.now());
   const fresh = useFreshChat();
+  const orb = useRef<ComponentRef<typeof View>>(null);
+  // сюда перетекает Фин с плашки главной при переходе по меню (src/dk/finFlight.tsx)
+  const vis = useDock('fab', orb);
   return (
-    <View style={{ position: 'absolute', right: 20, bottom: bottom + 78, zIndex: 12 }}>
-      <Tap onPress={fresh} label={dot ? 'Помощник: есть открытый черновик' : 'Помощник'} scale={0.92}>
-        <View style={[{ width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' }, styles.fabShadow]}>
+    <Animated.View style={{ position: 'absolute', right: 20, bottom: bottom + 78, zIndex: 12, opacity: vis }}>
+      {/* чат раскрывается кругом из этого шарика (src/dk/launch.ts) */}
+      <Tap onPress={() => launchFrom({ box: orb.current, orb: orb.current, radius: 30, kind: 'fab' }, fresh)} label={dot ? 'Помощник: есть открытый черновик' : 'Помощник'} scale={0.92}>
+        <View ref={orb} style={[{ width: 60, height: 60, borderRadius: 30, alignItems: 'center', justifyContent: 'center' }, styles.fabShadow]}>
           <Fin size={60} mood={dot ? 'think' : 'idle'} float />
           <Halo size={60} />
           {dot ? <View style={{ position: 'absolute', right: -1, top: -1, width: 14, height: 14, borderRadius: 7, backgroundColor: C.mint, borderWidth: 3, borderColor: L.bg }} /> : null}
         </View>
       </Tap>
-    </View>
+    </Animated.View>
   );
 }
 
@@ -230,11 +245,17 @@ export function DarkButton({ title, onPress, h = 54 }: { title: string; onPress?
 }
 
 /** Бирюзовая кнопка-строка с белым кругом справа: «Спросите или поручите» (Shell), «Спросить помощника» (Doc). */
-export function TealBar({ title, sub, onPress, h = 66, icon, halo }: { title: string; sub?: string; onPress?: () => void; h?: number; icon?: string[]; halo?: boolean }) {
+export function TealBar({ title, sub, onPress, h = 66, icon, halo, launch, dock }: { title: string; sub?: string; onPress?: () => void; h?: number; icon?: string[]; halo?: boolean; launch?: boolean; dock?: string }) {
   const k = h - 14;
+  const orb = useRef<ComponentRef<typeof View>>(null);
+  // dock: место Фина в разделе — при переходе по меню шарик перетекает отсюда в угол раздела и обратно
+  const vis = useDock(dock ?? null, orb);
+  const bar = useRef<ComponentRef<typeof View>>(null);
+  // launch: чат вырастает из этой кнопки, шарик Фина перелетает в шапку чата (src/dk/launch.ts, src/dk/morph.tsx)
+  const press = onPress && launch ? () => launchFrom({ box: bar.current, orb: orb.current, radius: h / 2, kind: 'bar', title, sub }, onPress) : onPress;
   return (
-    <Tap onPress={onPress} label={title} scale={0.97}>
-      <View style={[{ height: h, borderRadius: h / 2, paddingLeft: 22, paddingRight: 7, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(87,230,196,.28)' }, styles.barShadow]}>
+    <Tap onPress={press} label={title} scale={0.97}>
+      <View ref={bar} style={[{ height: h, borderRadius: h / 2, paddingLeft: 22, paddingRight: 7, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: 'rgba(87,230,196,.28)' }, styles.barShadow]}>
         <TealFill radius={h / 2} cx={0.88} cy={0.5} />
         <View style={{ flex: 1 }}>
           <Tx size={17} w={500} c="#fff" lines={1}>
@@ -252,10 +273,10 @@ export function TealBar({ title, sub, onPress, h = 66, icon, halo }: { title: st
             {halo ? <Halo size={k} /> : null}
           </View>
         ) : (
-          <View style={{ width: k, height: k }}>
+          <Animated.View ref={orb} style={{ width: k, height: k, opacity: vis }}>
             <Fin size={k} />
             {halo ? <Halo size={k} /> : null}
-          </View>
+          </Animated.View>
         )}
       </View>
     </Tap>

@@ -46,7 +46,8 @@ export default function Sign() {
   const [docNumber, setDocNumber] = useState<string | null>(null);
   // анимация подтверждения — только сразу после подписи на этом экране; по окончании экран закрывается
   const [celebrate, setCelebrate] = useState(false);
-  const [now, setNow] = useState(Date.now());
+  // экран целиком не тикает раз в секунду (тикает только таймер в шапке): обновляемся, когда срок карточки вышел
+  const [, expiredTick] = useState(0);
   const busy = useRef(false);
 
   useEffect(() => {
@@ -54,10 +55,14 @@ export default function Sign() {
     if (c) setCard(c);
     else if (session) api.card(session.sessionId, cardId).then(setCard).catch(() => undefined);
   }, [chat.cards, cardId, session]);
+  const expiresAt = (chat.cards[cardId] ?? card)?.expiresAt;
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, []);
+    if (!expiresAt) return;
+    const ms = Date.parse(expiresAt) - Date.now();
+    if (ms <= 0) return;
+    const t = setTimeout(() => expiredTick((n) => n + 1), Math.min(2147483000, ms + 50));
+    return () => clearTimeout(t);
+  }, [expiresAt]);
   // шаги отправки над дорожкой, пока ждём ответ банка
   useEffect(() => {
     if (phase !== 'sending') return;
@@ -85,7 +90,7 @@ export default function Sign() {
   const back = () => (router.canGoBack() ? router.back() : router.replace('/bank'));
   const acked = acks[card.cardId] ?? [];
   const pending = card.warnings.filter((w) => !acked.includes(w.ruleId));
-  const left = Date.parse(card.expiresAt) - now;
+  const left = Date.parse(card.expiresAt) - Date.now();
   const expired = (card.state === 'open' && left <= 0) || card.state === 'expired';
   // подписать можно только открытую карточку в срок: остальные состояния — «в банке ничего не создано» (подписанная — «принят»)
   const view: Phase = phase === 'idle' && (expired || card.state !== 'open') ? (card.state === 'signed' ? 'done' : 'declined') : phase;
@@ -232,12 +237,7 @@ export default function Sign() {
         title="Подтвердите отправку"
         onBack={back}
         right={
-          <Gl r={17} shadow={false} style={{ height: 34, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <Ring part={Math.max(0, left) / ttl} />
-            <Tx size={14} w={500} c={left < 60000 ? C.amber : C.text}>
-              {formatCountdown(Math.max(0, left))}
-            </Tx>
-          </Gl>
+          <SignTimer expiresAt={card.expiresAt} ttl={ttl} />
         }
       />
       <ScrollView style={{ position: 'absolute', left: 0, right: 0, top: 116 + dy, bottom: 0 }} contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: winH - dy - sheetTop + LIFT + 16 }} showsVerticalScrollIndicator={false}>
@@ -447,5 +447,23 @@ function Ring({ part }: { part: number }) {
       <Circle cx={8} cy={8} r={r} stroke={C.mint} strokeWidth={2} fill="none" strokeDasharray={`${len} ${len}`} strokeDashoffset={len * (1 - part)} strokeLinecap="round" transform="rotate(-90 8 8)" />
     </Svg>
     </View>
+  );
+}
+
+/** Таймер в шапке: тикает сам по себе раз в секунду — экран подписи из-за него не перерисовывается. */
+function SignTimer({ expiresAt, ttl }: { expiresAt: string; ttl: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  const left = Date.parse(expiresAt) - now;
+  return (
+    <Gl r={17} shadow={false} style={{ height: 34, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+      <Ring part={Math.max(0, left) / ttl} />
+      <Tx size={14} w={500} c={left < 60000 ? C.amber : C.text}>
+        {formatCountdown(Math.max(0, left))}
+      </Tx>
+    </Gl>
   );
 }

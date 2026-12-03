@@ -5,8 +5,8 @@
  */
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { C, Gl, Ico, P, Stagger, Tap, Tx } from '../../src/dk/kit';
-import { L, Lc, LightScreen, TEAL, Tag, TealHero } from '../../src/dk/light';
+import { C, Gl, Ico, P, Appear, Tap, Tx } from '../../src/dk/kit';
+import { AssistantFab, L, Lc, LightScreen, TEAL, Tag, TealHero } from '../../src/dk/light';
 import { PullScroll } from '../../src/dk/pull';
 import { StubPage } from '../../src/dk/stub';
 import { useSession } from '../../src/state/session';
@@ -45,7 +45,7 @@ export default function Products() {
       {/* раздел статический: потягивание — тот же жест, что на главной (данных для обновления нет) */}
       <PullScroll onRefresh={() => Promise.resolve()} tint={TEAL[0]} contentContainerStyle={{ paddingBottom: 160 }}>
         <TealHero style={{ paddingBottom: 76 }}>
-          <Stagger>
+          <View>
             <Tx size={32} w={600} ls={-0.035} lh={1.05} c="#fff" lines={1} center>
               Продукты и сервисы
             </Tx>
@@ -67,7 +67,7 @@ export default function Products() {
                 Проверяйте, а не рискуйте
               </Tx>
             </View>
-          </Stagger>
+          </View>
           <Tap onPress={ask} label={CHECK} scale={0.96} style={{ alignSelf: 'center', marginTop: 16 }}>
             <Gl r={20} style={{ height: 40, paddingLeft: 8, paddingRight: 7, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <Fin size={26} />
@@ -81,7 +81,7 @@ export default function Products() {
           </Tap>
         </TealHero>
 
-        <Stagger base={160} style={{ paddingHorizontal: 20 }}>
+        <Appear style={{ paddingHorizontal: 20 }}>
           {/* белые плитки на краю шапки: четыре равные, значок и подпись по центру */}
           <View style={{ flexDirection: 'row', gap: 8, marginTop: -46 }}>
             {SEAM.map(([ic, l]) => (
@@ -144,8 +144,10 @@ export default function Products() {
               </Tap>
             ))}
           </Lc>
-        </Stagger>
+        </Appear>
       </PullScroll>
+      {/* Фин в углу, как в «Документах» и «Инфо»: с главной перетекает сюда (src/dk/finFlight.tsx) */}
+      <AssistantFab />
       {stub ? <StubPage title={stub} onBack={() => setStub(null)} /> : null}
     </LightScreen>
   );

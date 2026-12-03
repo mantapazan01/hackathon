@@ -1,9 +1,9 @@
 /**
- * Сводка при входе (tz/03-dialogs.md, 4.12; 7.8). По решению O-10 вёрстка строится сразу, но до возврата пункта 1
- * очереди (FEATURE_BRIEF_REMARKS=1) в сводке только данные оболочки — остаток и число ждущих подтверждения,
- * без строки замечаний. Только GET.
+ * Сводка при входе (tz/03-dialogs.md, 4.12; 7.8). Пункт 1 очереди возврата открыт по решению владельца продукта
+ * 03.12.2026: в сводке остаток, число ждущих подтверждения и замечания по данным DR-1…DR-4 (tz/08, 4.2).
+ * FEATURE_BRIEF_REMARKS=0 возвращает сводку без замечаний (как до возврата пункта, O-10). Только GET.
  */
-import { CHIP, DR_TEXT, STATUS, TXT_BRIEF, checkIbanBY, formatDate, formatDateShort, formatMoney, normalizeIban, type DocView } from '@app/shared';
+import { CHIP, DR_TEXT, STATUS, TXT_BRIEF, checkIbanBY, formatDate, formatDateShort, formatInt, formatMoney, normalizeIban, plural, type DocView } from '@app/shared';
 import { listDrafts } from '../confirm/cards';
 import { ref } from '../facts';
 import { chip, tl, whyChip } from '../render/blocks';
@@ -18,7 +18,7 @@ export function shortClientName(name: string): string {
 
 export async function brief(ctx: TurnContext): Promise<Reply> {
   const F = ctx.facts;
-  const withRemarks = process.env.FEATURE_BRIEF_REMARKS === '1';
+  const withRemarks = process.env.FEATURE_BRIEF_REMARKS !== '0';
   const prof = await loadProfile(ctx);
   const bs = await loadBalances(ctx, prof.client.accounts.map((a) => a.accountNumber), { allowUnavailable: true });
   const hist = await loadHistory(ctx);
@@ -77,7 +77,7 @@ export function dataRemarks(dir: DirectoryEntry[], docs: DocView[]): Array<{ cod
       out.push({
         code: 'DR-1',
         text: DR_TEXT['DR-1']
-          .replace('{n}', String(hits.length))
+          .replace('{n} платежа', nPays(hits.length))
           .replace(/\{cp_x\}/g, own.name)
           .replace('{dates}', hits.map((h) => formatDateShort(h.date)).join(' и '))
           .replace('{iban_tail}', tail(acc))
@@ -91,7 +91,23 @@ export function dataRemarks(dir: DirectoryEntry[], docs: DocView[]): Array<{ cod
   for (const c of dir) {
     if (checkIbanBY(c.account).ok) continue;
     const n = executed.filter((d) => normalizeIban(d.payeeAccount) === normalizeIban(c.account)).length;
-    out.push({ code: 'DR-2', text: DR_TEXT['DR-2'].replace('{cp_name}', c.name).replace('{ На него исполнено {n} платежа.}', n ? ` На него исполнено ${n} платежа.` : ''), factIds: [] });
+    out.push({ code: 'DR-2', text: DR_TEXT['DR-2'].replace('{cp_name}', c.name).replace('{ На него исполнено {n} платежа.}', n ? ` На него исполнено ${nPays(n)}.` : ''), factIds: [] });
+  }
+  // DR-3: у одного УНП в справочнике несколько записей с разными счетами
+  const byUnp = new Map<string, DirectoryEntry[]>();
+  for (const c of dir) byUnp.set(c.unp, [...(byUnp.get(c.unp) ?? []), c]);
+  for (const list of byUnp.values()) {
+    const accs = new Set(list.map((c) => normalizeIban(c.account)));
+    if (accs.size < 2) continue;
+    out.push({ code: 'DR-3', text: DR_TEXT['DR-3'].replace('{cp_name}', list[0].name).replace('{n} записи', `${formatInt(list.length)} ${plural(list.length, 'запись', 'записи', 'записей')}`), factIds: [] });
+  }
+  // DR-4: получатель есть в истории, но не в справочнике
+  const known = new Set(dir.map((c) => c.unp));
+  for (const [unp, list] of byPayee) {
+    if (known.has(unp)) continue;
+    out.push({ code: 'DR-4', text: DR_TEXT['DR-4'].replace('{cp_name}', list[0].payeeName).replace('{n} платежа', nPays(list.length)), factIds: [] });
   }
   return out;
 }
+
+const nPays = (n: number) => `${formatInt(n)} ${plural(n, 'платёж', 'платежа', 'платежей')}`;

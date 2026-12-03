@@ -115,6 +115,7 @@ export const DOC_PLAN_PROMPT = [
   'forecast — прогноз остатка; accountant — пакет или справка для бухгалтера; income — поступления, выручка; taxes — налоги и взносы.',
   'blocks: headline — главное число; by_payee — разбивка по получателям; by_week — разбивка по неделям; table — таблица платежей;',
   'chart — график (только для forecast); filters — строка с условиями отбора.',
+  'by_week — только если просят «по неделям» или «по дням недели». Для расходов и справки бухгалтеру по умолчанию — headline, by_payee, table.',
   '',
   'Примеры:',
   'траты за октябрь по поставщикам в pdf → {"kind":"expenses","blocks":["headline","by_payee","table"]}',
@@ -122,6 +123,9 @@ export const DOC_PLAN_PROMPT = [
   'сверка с Меридианом за квартал → {"kind":"counterparty","blocks":["headline","filters","table"]}',
   'документ с прогнозом до конца месяца → {"kind":"forecast","blocks":["headline","chart","table"]}',
   'справка о выручке → {"kind":"income","blocks":[]}',
+  'отчёт о расходах за март для бухгалтерии → {"kind":"accountant","blocks":["headline","by_payee","table"]}',
+  'выгрузи траты на сырьё → {"kind":"expenses","blocks":["headline","filters","by_payee","table"]}',
+  'pdf по расходам за прошлый месяц → {"kind":"expenses","blocks":["headline","by_payee","table"]}',
 ].join('\n');
 
 /**

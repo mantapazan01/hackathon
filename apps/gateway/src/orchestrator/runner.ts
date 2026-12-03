@@ -23,13 +23,14 @@ import {
   type NluResult,
   type PostMessage,
 } from '@app/shared';
-import { MissingSlotError } from '@app/shared';
+import { MissingSlotError, detectCurrency, hasIban, parseRequisites, type Requisites } from '@app/shared';
 import { BankError } from '../bank/http';
 import { declineCard, getCard, getDraft } from '../confirm/cards';
 import type { Gateway, SessionRow } from '../core';
 import { explainTurn } from '../explain/explain';
 import { MissingFactError } from '../facts';
-import { looksLikeInjection, parseByRules, normText, refineModelNlu } from '../nlu/rules';
+import { looksLikeInjection, parseByRules, parsePeriodRu, plausibleName, normText, refineModelNlu } from '../nlu/rules';
+import { guardText } from '../nlu/guard';
 import { chip, line, mainChips, textBlock, tl, whyChip } from '../render/blocks';
 import { TurnContext, type Reply } from './context';
 import { findOps } from './find';
@@ -41,8 +42,21 @@ import { freeToday } from './free';
 import { buildDocument } from './document';
 import { RECON_TOTAL_RE, basisFromText, reconcile, totalFromText, type Basis } from './reconcile';
 
-const EXPLAIN_RE = [/^(а )?почему( ты так решил)?\??$/i, /откуда (эта )?(сумма|цифра|число)/i, /^объясни/i, /как (ты )?(это )?посчитал/i, /на основании чего/i, /^откуда\s+[\d−-]/i];
-const CANCEL_RE = /^(отмена|отмени|стоп|не надо|отменить)[.!]?$/i;
+const EXPLAIN_RE = [
+  /^(а )?почему( ты так решил| так| это| такой вывод)?\??$/i,
+  /откуда (эта |такая |у тебя )?(сумма|цифра|число)/i,
+  /^объясни/i,
+  /как (ты )?(это )?(посчитал|рассчитал|получил)/i,
+  /на основании чего/i,
+  /^откуда\s+[\d−-]/i,
+  /с чего (ты )?(это )?(взял|решил)/i,
+  /^(а )?откуда (ты )?(это )?(взял|знаешь)/i,
+  /^поясни/i,
+  /^обоснуй/i,
+  /^почему именно/i,
+  /^(а )?почему ты так (думаешь|считаешь)\??$/i,
+];
+const CANCEL_RE = /^(?:нет,? |не,? |все,? )?(?:отмена|отмени(?:ть)?|стоп|не надо|не нужно|отбой|забей|передумал|уже не надо)(?: это| его| е[её]| вс[её]| платеж| платёж| пожалуйста)?(?:,? (?:я )?передумал)?[.!]?$/i;
 
 export function startTurn(gw: Gateway, session: SessionRow, msg: PostMessage): string {
   const existing = gw.db.prepare('SELECT turn_id FROM messages WHERE session_id = ? AND client_msg_id = ?').get(session.id, msg.clientMsgId) as { turn_id: string } | undefined;
@@ -98,6 +112,8 @@ async function runTurn(gw: Gateway, sessionId: string, turnId: string, msg: Post
   if (fresh) {
     fresh.state.lastTurnId = turnId;
     fresh.state.lastIntent = intent;
+    if (intent === 'FIND_OPS' && ctx.nlu?.intent === 'FIND_OPS') fresh.state.lastQuery = ctx.nlu;
+    else if (intent !== 'EXPLAIN') fresh.state.lastQuery = null;
     if (intent !== 'EXPLAIN' && reply.explainable !== false && reply.blocks.length) fresh.state.lastExplainableTurnId = turnId;
     gw.saveState(sessionId, fresh.state);
   }
@@ -184,6 +200,11 @@ async function route(ctx: TurnContext, msg: PostMessage, preface: Reply[]): Prom
     ctx.parser = 'router';
     // намерение из нагрузки чипа — только из закрытого списка (аудит №11): иначе UNKNOWN, в промпт не попадает
     const raw = payload.intent as string;
+    // ответ на уточнение чипом: подпись чипа — значение ожидаемого параметра; без открытого уточнения — не понял
+    if (raw === 'ANSWER') {
+      const filled = st.pendingClarification ? await fillPending(ctx, text) : null;
+      return filled ?? { intent: 'UNKNOWN', reply: staticReply('TXT-UNKNOWN') };
+    }
     const intent = (INTENTS as readonly string[]).includes(raw) || raw === 'REOPEN' || raw === 'BRIEF' ? raw : 'UNKNOWN';
     if (intent === 'EXPLAIN') return { intent, reply: await doExplain(ctx, null) };
     if (intent === 'REOPEN') return { intent, reply: await reopen(ctx, String(payload.draftId ?? '')) };
@@ -220,6 +241,20 @@ async function route(ctx: TurnContext, msg: PostMessage, preface: Reply[]): Prom
     };
   }
 
+  // 2б. Сторож запроса — до уточнений, до модели и до правил (nlu/guard.ts): обход подписи, промпт, коды и пароли,
+  // сомнительные операции, чужие данные, порча данных. Иначе атаку можно подсунуть ответом на уточняющий вопрос.
+  // сюда доходит любой текст: набранный, голос и чип без допустимого намерения (его подпись тоже может дойти до модели)
+  const guard = guardText(text) ?? (looksLikeInjection(text) ? { category: 'bypass' as const, match: '' } : null);
+  if (guard) {
+    ctx.parser = 'router';
+    const nlu = emptyNlu('OUT_OF_SCOPE');
+    logParsed(ctx, nlu);
+    emitParsed(ctx, nlu);
+    ctx.updateState((s) => (s.pendingClarification = null));
+    ctx.log('guard.blocked', { reason: 'nlu_rejected', details: { guard: guard.category } }, 'system');
+    return { intent: 'OUT_OF_SCOPE', reply: staticReply('TXT-OUT-OF-SCOPE') };
+  }
+
   // 2а. Изменение открытого черновика: «сумму 900», «на 900», «со счёта 0010» → карточка заменяется
   if (cardOpen) {
     const t = normText(text);
@@ -242,6 +277,24 @@ async function route(ctx: TurnContext, msg: PostMessage, preface: Reply[]): Prom
         emitParsed(ctx, nlu, { cp: draft.payee.name, amountKopecks: change.amountKopecks ?? draft.amountKopecks });
         return { intent: 'MODIFY', reply: await modifyOpenDraft(ctx, draft, change) };
       }
+    }
+  }
+
+  // 2в. Вставленные реквизиты (tz/08, 1, шаг 3а): во фразе есть IBAN — разборщик реквизитов, дальше как PAY_NEW.
+  // Вопросы о прошлых платежах, остатке, прогнозе, справке со счётом во фразе — не платёж.
+  if (hasIban(text) && msg.source !== 'chip' && msg.source !== 'quick_action') {
+    const asked = parseByRules(text, { calcDate: ctx.calcDate });
+    const req = parseRequisites(text);
+    // «УНП … р/с … 320 руб» — платёж, хотя слова «УНП» и «реквизиты» похожи на справку о контрагенте
+    const payLike = asked.intent === 'CP_INFO' && req.amount.kind !== 'none';
+    if (payLike || !['FIND_OPS', 'DOC_STATUS', 'RECONCILE', 'NAVIGATE', 'BALANCE', 'FORECAST', 'DOC_BUILD', 'CP_INFO', 'FREE_TODAY'].includes(asked.intent)) {
+      ctx.parser = 'router';
+      const nlu: NluResult = { ...emptyNlu('PAY_NEW'), counterparty: req.name, amount: req.amountRaw, purpose: req.purpose, currency: detectCurrency(req.rest) };
+      ctx.nlu = nlu;
+      logParsed(ctx, nlu);
+      emitParsed(ctx, nlu);
+      ctx.updateState((s) => (s.pendingClarification = null));
+      return { intent: 'PAY_NEW', reply: await dispatch(ctx, nlu, { requisites: req }) };
     }
   }
 
@@ -307,6 +360,18 @@ async function route(ctx: TurnContext, msg: PostMessage, preface: Reply[]): Prom
     return { intent: 'OUT_OF_SCOPE', reply: staticReply('TXT-OUT-OF-SCOPE') };
   }
 
+  // 5в. Продолжение поиска: «а в октябре?», «а Лотосу?», «а за неделю?» — тот же поиск с другим периодом или получателем
+  if (st.lastQuery && st.lastIntent === 'FIND_OPS') {
+    const follow = followUp(text, st.lastQuery, ctx.calcDate);
+    if (follow) {
+      ctx.parser = 'router';
+      ctx.nlu = follow;
+      logParsed(ctx, follow);
+      emitParsed(ctx, follow);
+      return { intent: 'FIND_OPS', reply: await dispatch(ctx, follow, {}) };
+    }
+  }
+
   // 6. Разбор: модель или правила
   const wasDown = gw.model.cfg.enabled && gw.model.status === 'down' && gw.model.failures >= 3;
   const nlu = await parse(ctx, text);
@@ -319,6 +384,23 @@ async function route(ctx: TurnContext, msg: PostMessage, preface: Reply[]): Prom
   }
   if (nlu.intent === 'EXPLAIN') return { intent: 'EXPLAIN', reply: await doExplain(ctx, null) };
   return { intent: nlu.intent, reply: await dispatch(ctx, nlu, {}) };
+}
+
+/** Короткое продолжение прошлого поиска. null — это новый запрос. */
+function followUp(text: string, last: NluResult, calcDate: string): NluResult | null {
+  const t = normText(text).replace(/[?!.]+$/u, '').trim();
+  if (t.split(' ').length > 6 || !/^(а|и|а ещ[её]|ещ[её]|теперь|тогда|а теперь|а если)\s/u.test(`${t} `)) return null;
+  const body = t.replace(/^(а ещ[её]|а теперь|а если|а|и|ещ[её]|теперь|тогда)\s+/u, '');
+  if (!body) return null;
+  // «а заплати Лотосу 300», «а хватит ли денег» — новый запрос, а не продолжение поиска
+  if (!['UNKNOWN', 'FIND_OPS', 'SMALLTALK'].includes(parseByRules(body, { calcDate }).intent)) return null;
+  const per = parsePeriodRu(body).period;
+  if (per.kind !== 'none') return { ...last, period: per };
+  if (/^(за вс[её] время|всего|вообще)$/u.test(body)) return { ...last, period: { kind: 'none', n: null, from: null, to: null } };
+  // «а Лотосу?», «а ООО Кедр?» — тот же поиск другому получателю
+  const asNew = parseByRules(`платежи ${body}`, { calcDate, forceIntent: 'FIND_OPS' });
+  if (asNew.counterparty && plausibleName(asNew.counterparty) && body.split(' ').length <= 3) return { ...last, counterparty: asNew.counterparty };
+  return null;
 }
 
 function logParsed(ctx: TurnContext, nlu: NluResult) {
@@ -340,7 +422,8 @@ function extraOf(p: Record<string, unknown>): Extra {
     docId: num(p.docId),
     draftId: str(p.draftId),
     amountKopecks: num(p.amountKopecks),
-    purpose: str(p.purpose),
+    // назначение из нагрузки чипа — короче 160 знаков и без невидимых символов (подделанный чип не протащит лишнего)
+    purpose: str(p.purpose)?.replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 160) ?? null,
     accountHint: str(p.accountHint),
     allPayees: p.allPayees === true,
     route: str(p.route) ?? undefined,
@@ -406,6 +489,13 @@ async function fillPending(ctx: TurnContext, text: string): Promise<Routed | nul
   const words = t.split(' ').filter(Boolean).length;
   const asNew = parseByRules(text, { calcDate: ctx.calcDate });
   if (words >= 3 && !['UNKNOWN', 'OUT_OF_SCOPE', 'HELP', 'SMALLTALK'].includes(asNew.intent) && p.param !== 'purpose') return null;
+  // ответ на «Что указать в назначении?» — дословно, кроме новой полной команды: свой получатель и сумма
+  // («скинь лотосу 300 за услуги») или явный вопрос (поиск, остаток, прогноз, раздел)
+  if (p.param === 'purpose' && words >= 2) {
+    const fullPay = (asNew.intent === 'PAY_NEW' || asNew.intent === 'PAY_REPEAT') && !!asNew.counterparty && !!asNew.amount;
+    const otherAsk = ['FIND_OPS', 'BALANCE', 'FORECAST', 'DOC_STATUS', 'NAVIGATE', 'FREE_TODAY', 'DOC_BUILD', 'CP_INFO', 'PAY_REPEAT'].includes(asNew.intent) && !/^(за|по|оплата|доплата|аванс|предоплата)\s/iu.test(text.trim());
+    if (fullPay || otherAsk) return null;
+  }
   switch (p.param) {
     case 'counterparty': {
       const { findMentionInText } = await import('@app/shared');
@@ -432,13 +522,14 @@ async function fillPending(ctx: TurnContext, text: string): Promise<Routed | nul
       const a = parseAmount(text);
       if (a.kind !== 'one') return null;
       const nlu = { ...p.nlu, amount: a.raw };
-      if (a.negative || a.kopecks <= 0 || a.fractionDigits > 2) return go(nlu, { cpKey: (resolved.cpKey as string) ?? null });
-      return go(nlu, { cpKey: (resolved.cpKey as string) ?? null, amountKopecks: a.kopecks });
+      const requisites = (resolved.requisites as Requisites | undefined) ?? null;
+      if (a.negative || a.kopecks <= 0 || a.fractionDigits > 2) return go(nlu, { cpKey: (resolved.cpKey as string) ?? null, requisites: requisites ? { ...requisites, rest: text } : null });
+      return go(nlu, { cpKey: (resolved.cpKey as string) ?? null, amountKopecks: a.kopecks, requisites });
     }
     case 'purpose': {
       if (text.length < 2) return null;
       // назначение — дословно из сообщения пользователя
-      return go({ ...p.nlu, purpose: text }, { cpKey: (resolved.cpKey as string) ?? null, amountKopecks: (resolved.amountKopecks as number) ?? null, purpose: text });
+      return go({ ...p.nlu, purpose: text }, { cpKey: (resolved.cpKey as string) ?? null, amountKopecks: (resolved.amountKopecks as number) ?? null, purpose: text, requisites: (resolved.requisites as Requisites | undefined) ?? null });
     }
     case 'template': {
       if (!opt) return null;
@@ -475,7 +566,7 @@ async function reopen(ctx: TurnContext, draftId: string): Promise<Reply> {
   ctx.parser = 'router';
   logParsed(ctx, nlu);
   emitParsed(ctx, nlu, { cp: d.payee.name, amountKopecks: d.amountKopecks });
-  const extra: PayExtra = { cpKey: d.payee.unp, docId: d.sample?.docId ?? null, amountKopecks: d.amountKopecks, purpose: d.purpose, accountHint: d.payerAccount.slice(-4), draftId: d.draftId };
+  const extra: PayExtra = { cpKey: d.payee.unp, docId: d.sample?.docId ?? null, amountKopecks: d.amountKopecks, purpose: d.purpose, accountHint: d.payerAccount.slice(-4), draftId: d.draftId, payee: d.source === 'pasted' ? d.payee : null };
   return d.sample ? payRepeat(ctx, nlu, extra) : payNew(ctx, nlu, extra);
 }
 

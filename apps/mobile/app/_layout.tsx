@@ -5,6 +5,7 @@ import { StatusBar } from 'expo-status-bar';
 import React, { useEffect, useState } from 'react';
 import { Platform, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SessionProvider, useSession } from '../src/state/session';
 import { gatewayUrl } from '../src/net/config';
 import { FONT_FILES } from '../src/theme/fonts';
@@ -56,7 +57,17 @@ export default function RootLayout() {
         <Stack.Screen name="home" />
         {/* помощник — лист снизу, закрывается «×» и смахиванием вниз (O-4) */}
         {/* чат — отдельный экран на весь экран, выезжает снизу; прозрачная подложка — чтобы при смахивании был виден банк */}
-        <Stack.Screen name="chat" options={{ presentation: 'transparentModal', animation: 'slide_from_bottom', gestureEnabled: true, gestureDirection: 'vertical', contentStyle: { backgroundColor: 'transparent' } }} />
+        {/* из шарика Фина (from=fin) системной анимации нет: чат сам раскрывается кругом из виджета и сворачивается в него */}
+        <Stack.Screen
+          name="chat"
+          options={({ route }) => ({
+            presentation: 'transparentModal',
+            animation: (route.params as { from?: string } | undefined)?.from === 'fin' ? 'none' : 'slide_from_bottom',
+            gestureEnabled: true,
+            gestureDirection: 'vertical',
+            contentStyle: { backgroundColor: 'transparent' },
+          })}
+        />
         <Stack.Screen name="passport/[turnId]" options={SHEET} />
         {/* «Платёж»: выбор «С Фином / Сам» — лист поверх банка; «Сам» — форма, выезжает снизу */}
         <Stack.Screen name="pay" options={SHEET} />
@@ -81,14 +92,22 @@ export default function RootLayout() {
       <ToastHost />
     </SessionProvider>
   );
-  if (Platform.OS !== 'web') return <SafeAreaProvider>{app}</SafeAreaProvider>;
+  // корень жестов: свайп подписи ведёт сам телефон (react-native-gesture-handler), без участия JS
+  if (Platform.OS !== 'web')
+    return (
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <SafeAreaProvider>{app}</SafeAreaProvider>
+      </GestureHandlerRootView>
+    );
   // Веб-клиент: та же вёрстка в рамке телефона 390 × 844 (tz/04, раздел 1)
   return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
       <View style={{ flex: 1, backgroundColor: '#0A0D0C', alignItems: 'center', justifyContent: 'center' }}>
         <View style={{ width: 390, height: 844, maxHeight: '100%', borderRadius: 44, overflow: 'hidden', backgroundColor: '#03090A' }}>{app}</View>
       </View>
     </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }
 

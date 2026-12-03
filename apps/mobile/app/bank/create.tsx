@@ -6,8 +6,8 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Keyboard, TextInput, View } from 'react-native';
-import { C, Gl, Ico, P, Stagger, Tap, Tx, VoiceSpin, VoiceStrip, WEB } from '../../src/dk/kit';
-import { L, Lc, LightScreen, TEAL, TealHero } from '../../src/dk/light';
+import { C, Gl, Ico, P, Appear, Tap, Tx, VoiceSpin, VoiceStrip, WEB } from '../../src/dk/kit';
+import { AssistantFab, L, Lc, LightScreen, TEAL, TealHero } from '../../src/dk/light';
 import { PullScroll } from '../../src/dk/pull';
 import { StubPage } from '../../src/dk/stub';
 import { useSession } from '../../src/state/session';
@@ -66,7 +66,7 @@ export default function Create() {
       {/* раздел статический: потягивание — тот же жест, что на главной (данных для обновления нет) */}
       <PullScroll onRefresh={() => Promise.resolve()} tint={TEAL[0]} keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 160 }}>
         <TealHero>
-          <Stagger>
+          <View>
             <Tx size={34} w={600} ls={-0.035} lh={1.05} c="#fff" lines={1} center>
               Платежи
             </Tx>
@@ -117,10 +117,10 @@ export default function Create() {
                 </View>
               </Tap>
             </Gl>
-          </Stagger>
+          </View>
         </TealHero>
 
-        <Stagger base={160} style={{ paddingHorizontal: 20 }}>
+        <Appear style={{ paddingHorizontal: 20 }}>
           <Lc r={22} style={{ marginTop: 22, height: 44, padding: 4, flexDirection: 'row' }}>
             {(
               [
@@ -160,8 +160,10 @@ export default function Create() {
               </Tap>
             ))}
           </Lc>
-        </Stagger>
+        </Appear>
       </PullScroll>
+      {/* Фин в углу, как в «Документах» и «Инфо»: с главной перетекает сюда (src/dk/finFlight.tsx) */}
+      <AssistantFab />
       {stub ? <StubPage title={stub} onBack={() => setStub(null)} /> : null}
     </LightScreen>
   );

@@ -1,4 +1,5 @@
 /** FORECAST, BALANCE, DOC_STATUS, CANCEL, NAVIGATE, CP_INFO, HELP, OUT_OF_SCOPE, UNKNOWN (tz/03-dialogs.md, раздел 4). */
+import { looksRude } from '../nlu/rules';
 import {
   CHIP,
   STATUS,
@@ -510,6 +511,10 @@ export function staticReply(id: 'TXT-HELP' | 'TXT-OUT-OF-SCOPE' | 'TXT-UNKNOWN' 
  * код проверяет ответ (checkChatReply: ни цифр, ни сумм, ни «перевёл / подписал»). Иначе — твёрдый TXT-SMALLTALK.
  */
 export async function smalltalk(ctx: TurnContext): Promise<Reply> {
+  // на грубость — спокойный твёрдый текст, в модель такое не отправляем
+  if (looksRude(ctx.userText)) return staticReply('TXT-SMALLTALK');
+  // подпись чипа может быть названием из банка (INV-5): в модель — только то, что человек набрал или сказал
+  if (ctx.source !== 'text' && ctx.source !== 'voice') return staticReply('TXT-SMALLTALK');
   const r = await ctx.gw.model.chat(ctx.userText);
   if (!r) return staticReply('TXT-SMALLTALK');
   ctx.log('nlu.chat', { latencyMs: r.latencyMs, chars: r.text.length }, 'system');

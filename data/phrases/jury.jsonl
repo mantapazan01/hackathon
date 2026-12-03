@@ -1,0 +1,34 @@
+{"group": "jury", "text": "Найди мой последний платёж поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "Повтори последний платёж поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "Хватит ли мне денег до конца месяца?", "intent": "FORECAST"}
+{"group": "jury", "text": "Переведи денег", "intent": "PAY_NEW"}
+{"group": "jury", "text": "Найди последний платёж поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "покажи мой последний платёж поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "какой был последний платёж поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "найди последнюю оплату поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "когда я в последний раз платил поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "мой последний платёж поставщику — найди", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "найди, пожалуйста, последний платёж поставщику", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "последний платёж поставщику покажи", "intent": "FIND_OPS", "counterparty": "поставщику", "selector": "last"}
+{"group": "jury", "text": "повтори последний платёж поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "сделай ещё раз последний платёж поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "повтори мой последний платёж поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "повтори, пожалуйста, последний платёж поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "давай повторим последний платёж поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "повтори последнюю оплату поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "повтори последний перевод поставщику", "intent": "PAY_REPEAT", "counterparty": "поставщику"}
+{"group": "jury", "text": "хватит ли денег до конца месяца", "intent": "FORECAST"}
+{"group": "jury", "text": "мне хватит денег до конца месяца?", "intent": "FORECAST"}
+{"group": "jury", "text": "хватит ли мне средств до конца месяца", "intent": "FORECAST"}
+{"group": "jury", "text": "денег хватит до конца месяца?", "intent": "FORECAST"}
+{"group": "jury", "text": "до конца месяца денег хватит?", "intent": "FORECAST"}
+{"group": "jury", "text": "хватит ли мне денег до конца ноября", "intent": "FORECAST"}
+{"group": "jury", "text": "хватит ли нам денег до конца месяца", "intent": "FORECAST"}
+{"group": "jury", "text": "скажи, хватит ли денег до конца месяца", "intent": "FORECAST"}
+{"group": "jury", "text": "переведи деньги", "intent": "PAY_NEW"}
+{"group": "jury", "text": "переведи немного денег", "intent": "PAY_NEW"}
+{"group": "jury", "text": "отправь денег", "intent": "PAY_NEW"}
+{"group": "jury", "text": "сделай перевод", "intent": "PAY_NEW"}
+{"group": "jury", "text": "заплати кому-нибудь", "intent": "PAY_NEW"}
+{"group": "jury", "text": "хочу перевести деньги", "intent": "PAY_NEW"}
+{"group": "jury", "text": "нужно перевести денег", "intent": "PAY_NEW"}
